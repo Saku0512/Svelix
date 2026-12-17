@@ -2,7 +2,7 @@
 
 All notable changes to Svelix are documented in this file. This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
-## [0.2.0] - Unreleased
+## [0.2.0]
 
 ### Changed
 
