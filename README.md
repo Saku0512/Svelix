@@ -2,7 +2,7 @@
 
 A compiler-first UI library for Svelte, inspired by the Unix philosophy. Small, composable, native, and minimal by design.
 
-Svelix v0.1.0 is a conventional Svelte 5 component library that works with the standard Svelte toolchain. It does not require a custom compiler, preprocessor, CSS framework, or runtime dependency.
+Svelix v0.2.0 is a conventional Svelte 5 component library that works with the standard Svelte toolchain. It does not require a custom compiler, preprocessor, CSS framework, or runtime dependency.
 
 ## Design philosophy
 
@@ -17,15 +17,15 @@ Svelix v0.1.0 is a conventional Svelte 5 component library that works with the s
 Svelix requires Svelte 5.59.0 or newer within the Svelte 5 release line.
 
 ```sh
-npm install svelix
+npm install @saku0512/svlix
 ```
 
 Import the shared stylesheet once near the root of the application, then import only the components that are needed:
 
 ```svelte
 <script lang="ts">
-  import { Button, Input, Label } from 'svelix';
-  import 'svelix/styles.css';
+  import { Button, Input, Label } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
 
   let email = $state('');
 </script>
@@ -67,7 +67,7 @@ See the [component API and examples](https://github.com/Saku0512/Svelix/blob/mai
 
 ## Compatibility
 
-Svelix v0.1.0 verifies Svelte 5.59.0 as its minimum peer version, standard Svelte compilation, SSR and hydration, generated TypeScript declarations, and automated Google Chrome behavior on Linux. It does not claim untested browser or assistive-technology coverage. See the [compatibility guide](https://github.com/Saku0512/Svelix/blob/main/docs/compatibility.md) for the exact scope.
+Svelix v0.2.0 verifies Svelte 5.59.0 as its minimum peer version, standard Svelte compilation, SSR and hydration, generated TypeScript declarations, and automated Google Chrome behavior on Linux. It does not claim untested browser or assistive-technology coverage. See the [compatibility guide](https://github.com/Saku0512/Svelix/blob/main/docs/compatibility.md) for the exact scope.
 
 ## Development
 
@@ -85,7 +85,7 @@ See [development and verification](https://github.com/Saku0512/Svelix/blob/main/
 ## Changelog and releases
 
 - [CHANGELOG.md](CHANGELOG.md) records user-visible changes.
-- [v0.1.0 release notes](https://github.com/Saku0512/Svelix/blob/main/docs/releases/v0.1.0.md) contain the release summary, compatibility notes, verification evidence, and publication checklist.
+- [v0.2.0 release notes](https://github.com/Saku0512/Svelix/blob/main/docs/releases/v0.2.0.md) contain the release summary, compatibility notes, verification evidence, and publication checklist.
 
 Creating a Git tag or publishing the npm package is a separate maintainer-authorized action. Preparing these documents does not publish or tag a release.
 After an approved release PR is merged, maintainers can perform that action through the guarded [release workflow](https://github.com/Saku0512/Svelix/blob/main/docs/releasing.md).

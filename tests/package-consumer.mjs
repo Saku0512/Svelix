@@ -76,17 +76,17 @@ try {
     throw new Error('SVELIX_PACKAGE_TARBALL and SVELIX_PACKAGE_METADATA must be provided together');
   }
   const pack = suppliedTarball
-    ? packResult(readFileSync(resolve(suppliedMetadata), 'utf8'), 'svelix')
+    ? packResult(readFileSync(resolve(suppliedMetadata), 'utf8'), '@saku0512/svlix')
     : packResult(execFileSync(npm, ['pack', '--json', '--pack-destination', fixture], {
       cwd: root, encoding: 'utf8', shell: process.platform === 'win32'
-    }), 'svelix');
+    }), '@saku0512/svlix');
   if (suppliedTarball) {
     const tarballPath = resolve(suppliedTarball);
     assert.equal(basename(tarballPath), pack.filename, 'supplied tarball must match npm pack metadata');
     copyFileSync(tarballPath, join(fixture, pack.filename));
   }
-  assert.equal(pack.name, 'svelix');
-  assert.equal(pack.version, '0.1.0');
+  assert.equal(pack.name, '@saku0512/svlix');
+  assert.equal(pack.version, '0.2.0');
   assert.deepEqual(
     pack.files.map((file) => file.path).sort(),
     [...EXPECTED_PACKAGE_FILES].sort(),
@@ -99,7 +99,7 @@ try {
   writeFileSync(join(fixture, 'package.json'), JSON.stringify({
     name: 'svelix-consumer-fixture', version: '0.0.0', private: true, type: 'module',
     dependencies: {
-      svelix: `file:${pack.filename}`,
+      '@saku0512/svlix': `file:${pack.filename}`,
       svelte: `file:${sveltePack.filename}`
     }
   }));
@@ -110,10 +110,10 @@ try {
   if (installedSvelte.version !== '5.59.0') {
     throw new Error(`Expected consumer Svelte 5.59.0, got ${installedSvelte.version}`);
   }
-  const installedPackageRoot = join(fixture, 'node_modules/svelix');
+  const installedPackageRoot = join(fixture, 'node_modules/@saku0512/svlix');
   const installedSvelix = JSON.parse(readFileSync(join(installedPackageRoot, 'package.json'), 'utf8'));
-  assert.equal(installedSvelix.name, 'svelix');
-  assert.equal(installedSvelix.version, '0.1.0');
+  assert.equal(installedSvelix.name, '@saku0512/svlix');
+  assert.equal(installedSvelix.version, '0.2.0');
   assert.equal(installedSvelix.description, 'A small, composable, native-first UI component library for Svelte 5.');
   assert.equal(installedSvelix.author, 'Saku0512');
   assert.equal(installedSvelix.license, 'MIT');
@@ -130,7 +130,7 @@ try {
   assertPackedMarkdownLinksResolve(installedPackageRoot, 'README.md');
   assertPackedMarkdownLinksResolve(installedPackageRoot, 'CHANGELOG.md');
   writeFileSync(join(fixture, 'consumer.ts'), `import type { ComponentProps } from 'svelte';
-import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from 'svelix';
+import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
 
 const button: ComponentProps<typeof Button> = {
   variant: 'outline',
@@ -278,9 +278,9 @@ void [
   }));
   execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', fixture], { stdio: 'inherit' });
   writeFileSync(join(fixture, 'index.html'), '<div id="app"></div><script type="module" src="/main.js"></script>');
-  writeFileSync(join(fixture, 'main.js'), "import 'svelix';\nimport 'svelix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
+  writeFileSync(join(fixture, 'main.js'), "import '@saku0512/svlix';\nimport '@saku0512/svlix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
   writeFileSync(join(fixture, 'App.svelte'), `<script lang="ts">
-  import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from 'svelix';
+  import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
   let email = $state('');
   let size = $state('m');
   let toppings = $state<string[]>([]);

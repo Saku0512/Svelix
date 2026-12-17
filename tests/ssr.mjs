@@ -1,5 +1,5 @@
 // Verifies server-side rendering (svelte/server) and client hydration (svelte)
-// across all six v0.1.0 Svelix component areas in real headless Chrome without
+// across all six Svelix component areas in real headless Chrome without
 // hydration warnings, runtime errors, or DOM node replacement.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -163,8 +163,8 @@ try {
     plugins: [svelte()],
     resolve: {
       alias: [
-        { find: /^svelix$/, replacement: join(root, 'dist/index.js') },
-        { find: /^svelix\/styles\.css$/, replacement: join(root, 'dist/styles.css') }
+        { find: /^@saku0512\/svlix$/, replacement: join(root, 'dist/index.js') },
+        { find: /^@saku0512\/svlix\/styles\.css$/, replacement: join(root, 'dist/styles.css') }
       ]
     },
     build: {

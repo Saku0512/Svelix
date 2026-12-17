@@ -1,8 +1,8 @@
 # Development and verification
 
-[Documentation index](README.md) · [Contributing](../CONTRIBUTING.md) · [Compatibility](compatibility.md) · [Release notes](releases/v0.1.0.md)
+[Documentation index](README.md) · [Contributing](../CONTRIBUTING.md) · [Compatibility](compatibility.md) · [Release notes](releases/v0.2.0.md)
 
-Use Node.js 24 LTS for repository development. The v0.1.0 release checks use Node.js 24.18.0 and npm 12.0.1.
+Use Node.js 24 LTS for repository development. The release workflow uses Node.js 24 LTS and npm 11.15.0 or newer for staging.
 
 ```sh
 npm ci

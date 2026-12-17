@@ -39,14 +39,14 @@ try {
   runNpm(['run', 'build'], library);
   runNpm(['pack', '--pack-destination', consumer], library);
   const version = JSON.parse(readFileSync(join(library, 'package.json'))).version;
-  writeFileSync(join(consumer, 'package.json'), JSON.stringify({ name: 'svelix-clean-consumer', private: true, type: 'module', dependencies: { svelix: `file:svelix-${version}.tgz`, svelte: JSON.parse(readFileSync(join(library, 'node_modules/svelte/package.json'))).version } }));
+  writeFileSync(join(consumer, 'package.json'), JSON.stringify({ name: 'svelix-clean-consumer', private: true, type: 'module', dependencies: { '@saku0512/svlix': `file:saku0512-svlix-${version}.tgz`, svelte: JSON.parse(readFileSync(join(library, 'node_modules/svelte/package.json'))).version } }));
   runNpm(['install', '--ignore-scripts', '--no-audit', '--no-fund'], consumer);
-  writeFileSync(join(consumer, 'consumer.ts'), "import type { ComponentProps } from 'svelte';\nimport { Probe } from 'svelix';\nconst valid: ComponentProps<typeof Probe> = { message: 'ok' };\n// @ts-expect-error message must be a string\nconst invalid: ComponentProps<typeof Probe> = { message: 1 };\nvoid [valid, invalid];\n");
+  writeFileSync(join(consumer, 'consumer.ts'), "import type { ComponentProps } from 'svelte';\nimport { Probe } from '@saku0512/svlix';\nconst valid: ComponentProps<typeof Probe> = { message: 'ok' };\n// @ts-expect-error message must be a string\nconst invalid: ComponentProps<typeof Probe> = { message: 1 };\nvoid [valid, invalid];\n");
   writeFileSync(join(consumer, 'tsconfig.json'), JSON.stringify({ compilerOptions: { module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true }, include: ['consumer.ts'] }));
   execFileSync(process.execPath, [join(library, 'node_modules/typescript/bin/tsc'), '-p', consumer], { stdio: 'inherit' });
   writeFileSync(join(consumer, 'index.html'), '<div id="app"></div><script type="module" src="/main.js"></script>');
-  writeFileSync(join(consumer, 'main.js'), "import 'svelix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
-  writeFileSync(join(consumer, 'App.svelte'), '<script>\n  import { Probe } from "svelix";\n</script>\n<Probe message="hello" />\n');
+  writeFileSync(join(consumer, 'main.js'), "import '@saku0512/svlix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
+  writeFileSync(join(consumer, 'App.svelte'), '<script>\n  import { Probe } from "@saku0512/svlix";\n</script>\n<Probe message="hello" />\n');
   await build({ root: consumer, configFile: false, plugins: [svelte()], build: { outDir: join(consumer, 'output') } });
   console.log('Clean install, reproducible build, component types, and consumer build passed.');
 } finally {

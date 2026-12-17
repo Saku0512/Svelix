@@ -170,7 +170,7 @@ try {
     'rebuilt dist must contain the updated component source'
   );
 
-  // 2. Pack the real build output and unpack it into an isolated consumer's node_modules/svelix
+  // 2. Pack the real build output and unpack it into an isolated consumer's node_modules/@saku0512/svlix
   // so package.json exports and sideEffects metadata are exercised exactly as published.
   const packOut = execFileSync(npm, ['pack', '--json', '--pack-destination', workDir], {
     cwd: root,
@@ -186,8 +186,8 @@ try {
   execFileSync('tar', ['-xzf', join(workDir, packInfo.filename), '-C', unpacked]);
 
   const consumerBase = join(workDir, 'consumer');
-  mkdirSync(join(consumerBase, 'node_modules'), { recursive: true });
-  symlinkSync(join(unpacked, 'package'), join(consumerBase, 'node_modules/svelix'), 'dir');
+  mkdirSync(join(consumerBase, 'node_modules/@saku0512'), { recursive: true });
+  symlinkSync(join(unpacked, 'package'), join(consumerBase, 'node_modules/@saku0512/svlix'), 'dir');
   symlinkSync(join(root, 'node_modules/svelte'), join(consumerBase, 'node_modules/svelte'), 'dir');
   writeFileSync(
     join(consumerBase, 'package.json'),
@@ -197,33 +197,33 @@ try {
   const scenarios = [
     {
       name: 'styles-only',
-      app: `<script>\n  import 'svelix/styles.css';\n</script>\n<p>Plain content</p>\n`,
+      app: `<script>\n  import '@saku0512/svlix/styles.css';\n</script>\n<p>Plain content</p>\n`,
       expectedJs: [],
       expectedStyles: []
     },
     {
       name: 'button-only',
-      app: `<script>\n  import { Button } from 'svelix';\n  import 'svelix/styles.css';\n</script>\n<Button>Save</Button>\n`,
+      app: `<script>\n  import { Button } from '@saku0512/svlix';\n  import '@saku0512/svlix/styles.css';\n</script>\n<Button>Save</Button>\n`,
       expectedJs: ['Button.svelte'],
       expectedStyles: ['Button.svelte']
     },
     {
       name: 'label-and-separator',
-      app: `<script>\n  import { Label, Separator } from 'svelix';\n  import 'svelix/styles.css';\n</script>\n<Label for="x">Name</Label><input id="x" /><Separator />\n`,
+      app: `<script>\n  import { Label, Separator } from '@saku0512/svlix';\n  import '@saku0512/svlix/styles.css';\n</script>\n<Label for="x">Name</Label><input id="x" /><Separator />\n`,
       expectedJs: ['Label.svelte', 'Separator.svelte'],
       expectedStyles: ['Label.svelte', 'Separator.svelte']
     },
     {
       name: 'radio-group-only',
-      app: `<script>\n  import { Radio, RadioGroup } from 'svelix';\n  import 'svelix/styles.css';\n  let plan = $state('pro');\n</script>\n<RadioGroup legend="Plan" name="plan" bind:value={plan}><Radio value="pro" /></RadioGroup>\n`,
+      app: `<script>\n  import { Radio, RadioGroup } from '@saku0512/svlix';\n  import '@saku0512/svlix/styles.css';\n  let plan = $state('pro');\n</script>\n<RadioGroup legend="Plan" name="plan" bind:value={plan}><Radio value="pro" /></RadioGroup>\n`,
       expectedJs: ['Radio.svelte', 'RadioGroup.svelte', 'radio-group-context.js'],
       expectedStyles: ['Radio.svelte', 'RadioGroup.svelte']
     },
     {
       name: 'all-components',
       app: `<script>
-  import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from 'svelix';
-  import 'svelix/styles.css';
+  import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
   let val = $state('');
   let checked = $state(false);
   let plan = $state('pro');
