@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Getting started](../README.md) · [Accessibility](accessibility.md) · [Verification](verification.md)
 
-## Verified scope for v0.1.0
+## Verified scope for v0.2.0
 
 | Area | Verified scope |
 | --- | --- |
@@ -13,6 +13,6 @@
 | TypeScript | Generated declarations and accepted/rejected public props are checked from the packed package. |
 | Node.js | Node.js 24 LTS is the repository development and release-check environment, not a broad consumer-runtime compatibility claim. |
 
-The components primarily use native HTML, CSS, and form behavior, but v0.1.0 does not claim compatibility with browsers or assistive technologies outside the environments actually tested above.
+The components primarily use native HTML, CSS, and form behavior, but v0.2.0 does not claim compatibility with browsers or assistive technologies outside the environments actually tested above.
 
 See [accessibility](accessibility.md) for manual assistive-technology and cross-browser responsibilities and [development and verification](verification.md) for the commands that establish this scope.

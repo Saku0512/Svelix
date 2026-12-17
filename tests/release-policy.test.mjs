@@ -47,13 +47,13 @@ test('rejects non-stable and non-canonical versions', () => {
 test('derives package, latest, and candidate state independently from a packument', () => {
   assert.deepEqual(inspectRegistryPackument({
     packument: {
-      name: 'svelix',
+      name: '@saku0512/svlix',
       'dist-tags': { latest: '0.1.0' },
       versions: {
         '0.1.0': { dist: { integrity: LOCAL_INTEGRITY } }
       }
     },
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0'
   }), {
     packageState: 'present',
@@ -66,13 +66,13 @@ test('derives package, latest, and candidate state independently from a packumen
 test('preserves present-package state when the packument has no latest tag', () => {
   const registryState = inspectRegistryPackument({
     packument: {
-      name: 'svelix',
+      name: '@saku0512/svlix',
       'dist-tags': {},
       versions: {
         '0.0.0-stage': { dist: { integrity: 'sha512-placeholder' } }
       }
     },
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0'
   });
 
@@ -95,9 +95,12 @@ test('preserves present-package state when the packument has no latest tag', () 
 
 test('maps only an explicit registry 404 to an absent package', async () => {
   const result = await lookupRegistryPackage({
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0',
-    fetchImpl: async () => registryResponse(404, '{"error":"Not found"}')
+    fetchImpl: async (url) => {
+      assert.equal(url.href, 'https://registry.npmjs.org/%40saku0512%2Fsvlix');
+      return registryResponse(404, '{"error":"Not found"}');
+    }
   });
   assert.deepEqual(result, {
     packageState: 'absent',
@@ -109,7 +112,7 @@ test('maps only an explicit registry 404 to an absent package', async () => {
 
 test('rejects empty, invalid, unauthorized, and unavailable registry responses', async () => {
   const lookup = (fetchImpl) => lookupRegistryPackage({
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0',
     fetchImpl
   });
@@ -130,25 +133,25 @@ test('rejects empty, invalid, unauthorized, and unavailable registry responses',
 test('rejects malformed or internally inconsistent registry packuments', () => {
   assert.throws(() => inspectRegistryPackument({
     packument: { name: 'other', versions: {} },
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0'
   }), /Expected npm package name/);
   assert.throws(() => inspectRegistryPackument({
     packument: {
-      name: 'svelix',
+      name: '@saku0512/svlix',
       'dist-tags': { latest: '0.1.0' },
       versions: {}
     },
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0'
   }), /points to missing version/);
   assert.throws(() => inspectRegistryPackument({
     packument: {
-      name: 'svelix',
+      name: '@saku0512/svlix',
       'dist-tags': { latest: '0.1.0' },
       versions: { '0.1.0': { dist: {} } }
     },
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0'
   }), /missing dist.integrity/);
 });
@@ -156,21 +159,21 @@ test('rejects malformed or internally inconsistent registry packuments', () => {
 test('identifies a single matching pending stage by version, tag, and shasum', () => {
   const matchingStage = {
     id: '1aa11111-2222-3333-4444-555555555555',
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     version: '0.1.0',
     tag: 'latest',
     shasum: 'abc123'
   };
   assert.deepEqual(inspectCandidateStage({
     stages: [matchingStage, { ...matchingStage, id: 'other', version: '0.2.0' }],
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0',
     expectedShasum: 'abc123'
   }), { state: 'matching', stageId: matchingStage.id });
 
   assert.deepEqual(inspectCandidateStage({
     stages: [],
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     candidateVersion: '0.1.0',
     expectedShasum: 'abc123'
   }), { state: 'none', stageId: '' });
@@ -179,7 +182,7 @@ test('identifies a single matching pending stage by version, tag, and shasum', (
 test('marks duplicate or mismatched pending stages as conflicts', () => {
   const baseStage = {
     id: '1aa11111-2222-3333-4444-555555555555',
-    packageName: 'svelix',
+    packageName: '@saku0512/svlix',
     version: '0.1.0',
     tag: 'latest',
     shasum: 'abc123'
@@ -192,7 +195,7 @@ test('marks duplicate or mismatched pending stages as conflicts', () => {
   ]) {
     assert.deepEqual(inspectCandidateStage({
       stages,
-      packageName: 'svelix',
+      packageName: '@saku0512/svlix',
       candidateVersion: '0.1.0',
       expectedShasum: 'abc123'
     }), { state: 'conflict', stageId: '' });

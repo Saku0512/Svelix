@@ -1,6 +1,6 @@
 {
-  "name": "svelix",
-  "version": "0.1.0",
+  "name": "@saku0512/svlix",
+  "version": "0.2.0",
   "description": "A small, composable, native-first UI component library for Svelte 5.",
   "keywords": [
     "svelte",

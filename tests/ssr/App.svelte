@@ -8,8 +8,8 @@
     Radio,
     RadioGroup,
     Separator
-  } from 'svelix';
-  import 'svelix/styles.css';
+  } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
 
   let { initialEmail = 'ada@example.com' }: { initialEmail?: string } = $props();
 
