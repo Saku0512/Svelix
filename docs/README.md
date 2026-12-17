@@ -15,6 +15,6 @@ Svelix documentation is organized by task so the project README can stay focused
 - [Release automation](releasing.md) — guarded tagging, npm publication, trusted publishing, and GitHub Releases.
 - [Contributing](../CONTRIBUTING.md) — branch, commit, test, and pull-request requirements.
 - [Changelog](../CHANGELOG.md) — user-visible changes.
-- [v0.1.0 release notes](releases/v0.1.0.md) — release summary and publication checklist.
+- [v0.2.0 release notes](releases/v0.2.0.md) — release summary and publication checklist.
 
 Return to the [project README](../README.md) for the quickest installation path.

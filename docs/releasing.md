@@ -1,6 +1,6 @@
 # Release automation
 
-[Documentation index](README.md) · [Development and verification](verification.md) · [Release notes](releases/v0.1.0.md)
+[Documentation index](README.md) · [Development and verification](verification.md) · [Release notes](releases/v0.2.0.md)
 
 Svelix uses `.github/workflows/release.yml` to create stable releases. Starting the workflow manually is an explicit release action: after validation succeeds, it can create and push an immutable Git tag, publish the npm package, and create the GitHub Latest Release.
 
@@ -23,7 +23,7 @@ The workflow enforces the repository release policy:
 - A rerun only accepts an existing npm version when its registry tarball integrity matches the verified artifact and that version is still npm `latest`.
 - The npm `latest` tag must resolve to the package version before the GitHub Release is published.
 - The `npm` GitHub Environment gates the tag-and-publish job and can require maintainer approval.
-- npm provenance is generated only when GitHub's workflow identity commit is the package source commit. The exceptional v0.1.0 bootstrap recovery rebuilds the earlier immutable tag from newer release automation, so its stage deliberately omits provenance instead of attesting the wrong source commit. Normal releases continue to require provenance.
+- npm provenance is generated only when GitHub's workflow identity commit is the package source commit. An exceptional recovery from an older immutable tag may omit provenance with a separate explicit exception value; a new release should use provenance.
 
 ## One-time GitHub setup
 
@@ -34,18 +34,18 @@ The first publication needs a short-lived npm stage-only credential because trus
 1. Enable two-factor authentication on the npm maintainer account.
 2. Create a granular access token with read/write stage-only access.
 3. Store it as an Environment secret named `NPM_TOKEN` in the `npm` Environment.
-4. Run the workflow from `main` with operation `stage-first-release` and confirmation value `RELEASE`. For the existing v0.1.0 immutable-tag recovery, also enter `OMIT_PROVENANCE` in the bootstrap provenance exception field.
+4. Run the workflow from `main` with operation `stage-first-release` and confirmation value `RELEASE`. Leave the bootstrap provenance exception blank for the new `v0.2.0` release.
 5. Review the staged archive on npmjs.com and approve it with two-factor authentication.
 6. Configure trusted publishing as described below, then remove the `NPM_TOKEN` secret.
 7. Rerun the workflow with operation `release` to verify npm `latest` and create the GitHub Latest Release.
 
 Do not weaken npm two-factor authentication to make automation work. The first-release staging run deliberately stops before creating a GitHub Release. See the [npm staged publishing documentation](https://docs.npmjs.com/staged-publishing/) for the approval flow.
 
-For the existing v0.1.0 recovery, `v0.1.0` identifies the package source while the manual workflow run identifies the newer automation commit. npm derives automatic provenance source identity from the workflow event, not the checked-out tag. The workflow therefore omits provenance only for this one staged bootstrap upload; it never changes GitHub identity variables or attributes the archive to the wrong commit. The stage fails unless the maintainer explicitly authorizes this exception by entering `OMIT_PROVENANCE`. Future direct publications fail unless the workflow and package source commits match.
+If an interrupted release is recovered after a newer workflow commit, npm derives provenance source identity from the workflow event, not the checked-out older tag. The workflow refuses to attest that archive as the newer commit. An exceptional staged recovery can omit provenance only after separate maintainer authorization through `OMIT_PROVENANCE`. Direct publication still requires matching commits.
 
 ## Preferred npm trusted-publisher setup
 
-After `svelix` exists on npm, configure an npm trusted publisher with these exact values:
+After `@saku0512/svlix` exists on npm, configure an npm trusted publisher with these exact values:
 
 | Setting | Value |
 | --- | --- |
@@ -76,9 +76,9 @@ If validation fails, no new tag or publication is created. If a later external o
 An interrupted initial staging request needs additional care. npm creates a public `0.0.0-stage` placeholder for a previously nonexistent package, while the real candidate remains in the private staging area. Do not infer from a missing candidate version that the upload failed, and do not blindly run `npm stage publish` again.
 
 1. Copy the stage ID and package SHA-1 from the workflow summary when available.
-2. With a current stage-only token, run `npm stage list svelix --json`.
+2. With a current stage-only token, run `npm stage list @saku0512/svlix --json`.
 3. For the candidate stage, run `npm stage view <stage-id> --json` and `npm stage download <stage-id>`.
-4. Confirm the package name is `svelix`, the version is the intended version, the tag is `latest`, and the reported SHA-1 equals the verified workflow archive. Inspect the downloaded archive before approval.
+4. Confirm the package name is `@saku0512/svlix`, the version is the intended version, the tag is `latest`, and the reported SHA-1 equals the verified workflow archive. Inspect the downloaded archive before approval.
 5. If exactly one matching pending stage exists, rerun `stage-first-release`. The workflow reports `await-approval` and does not upload again; approve that stage with 2FA.
 6. If no matching stage exists, or any version, tag, or digest differs, stop. Review or reject the conflicting stage with 2FA and agree on an explicit recovery before manually restaging. The automated workflow remains fail-closed when a package or placeholder exists without a matching pending stage.
 

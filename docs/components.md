@@ -18,8 +18,8 @@ All native `HTMLButtonAttributes` are forwarded, including `type`, `disabled`, `
 
 ```svelte
 <script lang="ts">
-  import { Button } from 'svelix';
-  import 'svelix/styles.css';
+  import { Button } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
 </script>
 
 <form action="/profile" method="post">
@@ -59,8 +59,8 @@ For ungrouped checkboxes/radios and grouped checkboxes, `defaultChecked` (and th
 
 ```svelte
 <script lang="ts">
-  import { Input } from 'svelix';
-  import 'svelix/styles.css';
+  import { Input } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
 
   let email = $state('');
   let accepted = $state(false);
@@ -129,8 +129,8 @@ Always associate each `Checkbox` with a visible `<label>` using `for`/`id` or by
 
 ```svelte
 <script lang="ts">
-  import { Checkbox } from 'svelix';
-  import 'svelix/styles.css';
+  import { Checkbox } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
 
   let selectAll = $state(false);
   let partial = $state(true);
@@ -177,8 +177,8 @@ Native input attributes and event callbacks are forwarded except `type` and `chi
 
 ```svelte
 <script lang="ts">
-  import { Radio, RadioGroup } from 'svelix';
-  import 'svelix/styles.css';
+  import { Radio, RadioGroup } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
 
   let plan = $state('pro');
 </script>
@@ -206,8 +206,8 @@ Native input attributes and event callbacks are forwarded except `type` and `chi
 
 ```svelte
 <script lang="ts">
-  import { Checkbox, Input, Label } from 'svelix';
-  import 'svelix/styles.css';
+  import { Checkbox, Input, Label } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
 
   let accepted = $state(false);
 </script>
@@ -232,8 +232,8 @@ Native input attributes and event callbacks are forwarded except `type` and `chi
 
 ```svelte
 <script lang="ts">
-  import { Button, Separator } from 'svelix';
-  import 'svelix/styles.css';
+  import { Button, Separator } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
 </script>
 
 <section>

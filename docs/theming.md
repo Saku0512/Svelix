@@ -8,7 +8,7 @@ Import the shared stylesheet once in the application:
 
 ```svelte
 <script lang="ts">
-  import 'svelix/styles.css';
+  import '@saku0512/svlix/styles.css';
 </script>
 ```
 
@@ -45,7 +45,7 @@ Public token names use `--svelix-<semantic-role>`, with `-sm` / `-md` suffixes f
 
 Exact default values are defined in [`src/lib/styles.css`](../src/lib/styles.css). There are no duration or easing tokens. Button, Input, Checkbox, Radio Group, Label, and Separator do not animate, so a motion scale would be a public API with no consumer. The stylesheet also does not set `color-scheme`, `prefers-color-scheme`, or `prefers-reduced-motion`.
 
-The v0.1.0 components consume these semantic tokens rather than duplicating palette values:
+The current components consume these semantic tokens rather than duplicating palette values:
 
 | Component need | Tokens |
 | --- | --- |
