@@ -1,6 +1,6 @@
 # Svelix v0.3.0 Dialog design
 
-**Status** — Proposed, awaiting maintainer approval before implementation planning.
+**Status** — Approved by the maintainer on 2026-12-27.
 Applies to [#23](https://github.com/Saku0512/Svelix/issues/23) under [#22](https://github.com/Saku0512/Svelix/issues/22) and the [approved v1 design](2026-12-27-svelix-v1-roadmap-design.md).
 
 ## Intent and goals
