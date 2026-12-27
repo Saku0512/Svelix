@@ -29,8 +29,9 @@
     return a.length === b.length && a.every((item, i) => item === b[i]);
   }
 
-  const baseline = untrack(() => snapshot(defaultValue !== undefined ? defaultValue : parentValue));
-  const initialSelection = untrack(() => parentValue === undefined ? baseline : snapshot(parentValue));
+  const initialInput = untrack(() => parentValue);
+  const baseline = untrack(() => snapshot(defaultValue !== undefined ? defaultValue : initialInput));
+  const initialSelection = untrack(() => initialInput === undefined ? baseline : snapshot(initialInput));
   // Preserve serialized sizes, including fractions, instead of assigning the integer IDL property.
   const sizeAttrs: Record<string, string | undefined> = $derived(size == null ? {} : { size: String(size) });
   const server = typeof document === 'undefined';
@@ -63,8 +64,10 @@
 
   function attachSelect(node: HTMLSelectElement): () => void {
     let live = initialSelection;
-    let previous = untrack(() => parentValue);
-    let contents = untrack(() => snapshot(previous));
+    // Another attachment may have updated the parent since initial render.
+    let previous = initialInput;
+    let contents = initialInput === undefined ? undefined : initialSelection;
+    let optionsChanged = false;
     const pending = new Set<ReturnType<typeof setTimeout>>();
 
     function cancelPending() {
@@ -76,12 +79,17 @@
       live = readSelection(node);
       if (parentValue !== undefined) {
         value = live;
-        previous = parentValue;
-        contents = snapshot(previous);
+        // A function binding can transform the write. Leave its result for the
+        // parent effect unless the node already reflects that value.
+        if (sameContents(parentValue, live)) {
+          previous = parentValue;
+          contents = snapshot(previous);
+        }
       }
     }
 
     function syncOptions() {
+      optionsChanged = false;
       if (baseline !== undefined) {
         for (const option of node.options) {
           const selected = matches(baseline, option);
@@ -111,11 +119,14 @@
       contents = values;
       cancelPending();
       live = values === undefined ? readSelection(node) : values;
-      if (values !== undefined) applySelection(node, values);
+      if (optionsChanged) syncOptions();
+      else if (values !== undefined) applySelection(node, values);
     });
 
-    // Moving keyed options can change native selection even when all matches remain.
+    // Reused options may now have different values. Wait for the reset outcome
+    // before choosing between the frozen baseline and the pre-reset selection.
     const observer = new MutationObserver(() => {
+      optionsChanged = true;
       if (pending.size === 0) syncOptions();
     });
     observer.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ['value'] });
@@ -123,6 +134,7 @@
     const change = (event: Event) => {
       cancelPending();
       if (live !== undefined || parentValue !== undefined) syncFromNode();
+      if (optionsChanged) syncOptions();
       onchange?.call(node, event as Event & { currentTarget: HTMLSelectElement });
     };
 
@@ -132,7 +144,15 @@
       // A trusted reset's default action can run after microtasks.
       const timer = setTimeout(() => {
         pending.delete(timer);
-        if (event.defaultPrevented || !node.isConnected || node.form !== form) return;
+        if (!node.isConnected) return;
+        if (event.defaultPrevented || node.form !== form) {
+          if (optionsChanged && pending.size === 0) syncOptions();
+          return;
+        }
+        if (optionsChanged) {
+          live = baseline;
+          syncOptions();
+        }
         if (live !== undefined || parentValue !== undefined) syncFromNode();
       }, 0);
       pending.add(timer);

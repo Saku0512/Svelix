@@ -3465,7 +3465,51 @@ try {
       ['checkpoint', 'Revised', 'Revised', 'Revised'], ['later', 'Revised', 'Revised', 'Revised']
     ]);
   });
-  console.log('Select cases passed: ownership, size matrix, empty versus absent, option order, scope, reset, reset race.');
+  await runCase('select: reset with unkeyed option reordering', async () => {
+    const actions = ['accept', 'cancel', 'write'];
+    const observe = async () => {
+      const rows = [];
+      const { reorderCases } = await selectModel();
+      for (const { action, compact, list, many } of reorderCases) {
+        const fields = ['compact', 'list', 'many'].map(mode => action + '-' + mode);
+        const states = await selectState(...fields);
+        const defaults = await evaluate(`[${fields.map(sel)}].map(node =>
+          [...node.options].filter(o => o.defaultSelected).map(o => o.value))`);
+        rows.push({ action, model: [compact, list, many], states, defaults });
+      }
+      return rows;
+    };
+    const row = (action, index, value) => ({
+      action, model: [value, value, [value]],
+      states: Array(3).fill(selection(index, value)), defaults: [['B'], ['B'], ['B']]
+    });
+    assert.deepEqual(await observe(), actions.map(action => row(action, 2, 'C')));
+    await evaluate(`${sel('reorder-cancel')}.addEventListener('reset', e => e.preventDefault(), { once: true })`);
+    for (const action of actions) await selectAction('run-' + action);
+    await afterSelectReset();
+    const reordered = await observe();
+    for (const action of actions) await afterSelectReset('reorder-' + action);
+    assert.deepEqual({ reordered, repeated: await observe() }, {
+      reordered: [row('accept', 0, 'B'), row('cancel', 1, 'C'), row('write', 1, 'A')],
+      repeated: [row('accept', 0, 'B'), row('cancel', 2, 'B'), row('write', 0, 'B')]
+    });
+  });
+
+  await runCase('select: applied parent inputs', async () => {
+    const [before] = await selectState('before-attach');
+    const initial = await selectModel();
+    assert.equal(initial.beforeAttachment, 'A');
+    assert.equal(initial.normalized, 'C');
+    await selectKey('normalized', 'ArrowUp');
+    const model = await selectModel();
+    assert.deepEqual(model.selectEvents.at(-1).slice(0, 5), ['sel-normalized', 'change', 'B', 1, true]);
+    assert.equal(model.normalized, 'A');
+    const [normalized] = await selectState('normalized');
+    assert.deepEqual({ before, normalized }, { before: selection(0, 'A'), normalized: selection(0, 'A') });
+    await afterSelectReset('binding');
+    assert.deepEqual(await selectState('before-attach', 'normalized'), [selection(2, 'C'), selection(2, 'C')]);
+  });
+  console.log('Select cases passed: ownership, size matrix, empty versus absent, option order, scope, reset, reset race, reset with unkeyed option reordering, applied parent inputs.');
 
   assert.deepEqual(pageErrors, [], 'unexpected browser runtime or console errors');
   console.log(`Component fixture passed in ${executable}.`);

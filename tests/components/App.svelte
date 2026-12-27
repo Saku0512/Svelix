@@ -288,6 +288,12 @@
   let otherPlan = $state('pro');
   let race = $state('Edited');
   let raceMany = $state(['Edited']);
+  let reorderCases = $state(['accept', 'cancel', 'write'].map((action) => ({
+    action, letters: ['A', 'B', 'C'], compact: 'C', list: 'C' as string | null, many: ['C']
+  })));
+  let normalized = $state('C');
+  let beforeAttachment = $state('C');
+  const changeBeforeSelect: Attachment<HTMLSpanElement> = () => { beforeAttachment = 'A'; };
   let cleanups = $state(0);
   let selectedNode = $state<HTMLSelectElement>();
   let selectEvents = $state<unknown[]>([]);
@@ -1357,6 +1363,45 @@
     </Select>
   </form>
 
+  {#snippet letters(options: string[])}
+    {#each options as letter}
+      <option value={letter}>{letter}</option>
+    {/each}
+  {/snippet}
+
+  {#each reorderCases as item (item.action)}
+    <form id={`sel-reorder-${item.action}`}>
+      <Select id={`sel-${item.action}-compact`} name="compact" defaultValue="B" bind:value={item.compact}>
+        {@render letters(item.letters)}
+      </Select>
+      <Select id={`sel-${item.action}-list`} name="list" defaultValue="B" size={3} bind:value={item.list}>
+        {@render letters(item.letters)}
+      </Select>
+      <Select id={`sel-${item.action}-many`} name="many" multiple defaultValue={['B']} bind:value={item.many}>
+        {@render letters(item.letters)}
+      </Select>
+      <button id={`sel-run-${item.action}`} type="button" onclick={(event) => {
+        event.currentTarget.form?.reset();
+        item.letters = item.action === 'cancel' ? ['A', 'C', 'B'] : ['B', 'A', 'C'];
+        if (item.action === 'write') {
+          item.compact = item.list = 'A';
+          item.many = ['A'];
+        }
+      }}>Reset and reorder</button>
+    </form>
+  {/each}
+
+  <form id="sel-binding">
+    <span {@attach changeBeforeSelect}></span>
+    <Select id="sel-before-attach" name="before" bind:value={beforeAttachment}>
+      {@render letters(['A', 'B', 'C'])}
+    </Select>
+    <Select id="sel-normalized" name="normalized" onchange={logSelect}
+      bind:value={() => normalized, (next) => { normalized = next === 'B' ? 'A' : next; }}>
+      {@render letters(['A', 'B', 'C'])}
+    </Select>
+  </form>
+
   <button type="button" id="sel-update" onclick={() => {
     selectConfig = { ...selectConfig, title: 'Updated' };
     baseline = 'pro';
@@ -1399,7 +1444,8 @@
   <output id="sel-model" hidden>{JSON.stringify({
     selectPlan, selectList, selectNoEmpty, selectMany, original, selectConfig, input: selectConfig.value,
     multiInput, otherPlan, race, raceMany, submitted, selectEvents, cleanups, attached: selectedNode?.id,
-    compactSizes, largerSizes, sizeInput, freshArray: selectMany !== previousMany
+    compactSizes, largerSizes, sizeInput, freshArray: selectMany !== previousMany,
+    normalized, beforeAttachment, reorderCases
   }, (_, value) => value === undefined ? 'undefined' : value)}</output>
 
   <Select id="sel-light" />
