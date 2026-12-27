@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed design for maintainer approval.
+Approved by the maintainer on 2026-12-27.
 
 ## Intent
 
