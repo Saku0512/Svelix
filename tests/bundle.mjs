@@ -1,7 +1,7 @@
 // Verifies production tree-shaking, CSS side-effect retention, dist freshness
 // enforcement, and emitted JS/CSS bundle sizes by packing the actual svelix
 // distribution tarball into an isolated consumer and inspecting Vite/Rolldown
-// production chunk module graphs and emitted CSS rules across all seven exports.
+// production chunk module graphs and emitted CSS rules across the public exports.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
@@ -30,16 +30,21 @@ ensureFreshDist(root);
 
 const workDir = mkdtempSync(join(tmpdir(), 'svelix-bundle-'));
 
-// Every shipped runtime module in dist/ corresponding to the 7 public exports
+// Every shipped runtime module in dist/ corresponding to the public exports
 // plus the internal RadioGroup context module.
 const ALL_JS_MODULES = [
   'Button.svelte',
   'Checkbox.svelte',
+  'Dialog.svelte',
+  'Disclosure.svelte',
   'Input.svelte',
   'Label.svelte',
+  'Popover.svelte',
   'Radio.svelte',
   'RadioGroup.svelte',
+  'Select.svelte',
   'Separator.svelte',
+  'Textarea.svelte',
   'radio-group-context.js'
 ];
 
@@ -47,11 +52,16 @@ const ALL_JS_MODULES = [
 const ALL_STYLE_MODULES = [
   'Button.svelte',
   'Checkbox.svelte',
+  'Dialog.svelte',
+  'Disclosure.svelte',
   'Input.svelte',
   'Label.svelte',
+  'Popover.svelte',
   'Radio.svelte',
   'RadioGroup.svelte',
-  'Separator.svelte'
+  'Select.svelte',
+  'Separator.svelte',
+  'Textarea.svelte'
 ];
 
 // Component-specific CSS patterns in the emitted stylesheet so CSS elimination
@@ -59,11 +69,22 @@ const ALL_STYLE_MODULES = [
 const COMPONENT_CSS_PATTERNS = {
   'Button.svelte': /:where\(button\[data-svelix-variant/,
   'Checkbox.svelte': /:where\(input\[type=['"]?checkbox['"]?\][^\)]*\)\{[^}]*inline-size:\s*1\.25em/,
-  'Input.svelte': /::placeholder/,
+  'Dialog.svelte': /:where\(dialog(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)::backdrop/,
+  'Disclosure.svelte': [
+    /:where\(details(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
+    /:where\(summary(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/
+  ],
+  'Input.svelte': /:where\(input(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)::placeholder/,
   'Label.svelte': /:where\(label[^\)]*\)\{[^}]*font-weight:\s*500/,
+  'Popover.svelte': /:where\(div\[popover\](?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
   'Radio.svelte': /:where\(input\[type=['"]?radio['"]?\][^\)]*\)\{[^}]*inline-size:\s*1\.25em/,
   'RadioGroup.svelte': /:where\(fieldset/,
-  'Separator.svelte': /data-svelix-orientation/
+  'Select.svelte': /:where\(select(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
+  'Separator.svelte': /data-svelix-orientation/,
+  'Textarea.svelte': [
+    /:where\(textarea(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)\{/,
+    /:where\(textarea(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)::placeholder/
+  ]
 };
 
 function measureBytes(text) {
@@ -220,9 +241,64 @@ try {
       expectedStyles: ['Radio.svelte', 'RadioGroup.svelte']
     },
     {
+      name: 'dialog-only',
+      app: `<script>
+  import { Dialog } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Dialog aria-label="Inspector">Dialog content</Dialog>
+`,
+      expectedJs: ['Dialog.svelte'],
+      expectedStyles: ['Dialog.svelte']
+    },
+    {
+      name: 'popover-only',
+      app: `<script>
+  import { Popover } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Popover>Contextual help</Popover>
+`,
+      expectedJs: ['Popover.svelte'],
+      expectedStyles: ['Popover.svelte']
+    },
+    {
+      name: 'disclosure-only',
+      app: `<script>
+  import { Disclosure } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Disclosure summary="Details">More information</Disclosure>
+`,
+      expectedJs: ['Disclosure.svelte'],
+      expectedStyles: ['Disclosure.svelte']
+    },
+    {
+      name: 'select-only',
+      app: `<script>
+  import { Select } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Select value="basic"><option value="basic">Basic</option></Select>
+`,
+      expectedJs: ['Select.svelte'],
+      expectedStyles: ['Select.svelte']
+    },
+    {
+      name: 'textarea-only',
+      app: `<script>
+  import { Textarea } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Textarea value="Plain text" />
+`,
+      expectedJs: ['Textarea.svelte'],
+      expectedStyles: ['Textarea.svelte']
+    },
+    {
       name: 'all-components',
       app: `<script>
-  import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator, Textarea } from '@saku0512/svlix';
   import '@saku0512/svlix/styles.css';
   let val = $state('');
   let checked = $state(false);
@@ -234,8 +310,13 @@ try {
 <RadioGroup legend="Plan" name="plan" bind:value={plan}>
   <Radio value="pro" />
 </RadioGroup>
+<Select value="basic"><option value="basic">Basic</option></Select>
+<Textarea value="Plain text" />
 <Separator />
 <Button>Submit</Button>
+<Dialog aria-label="Inspector">Dialog content</Dialog>
+<Popover>Contextual help</Popover>
+<Disclosure summary="Details">More information</Disclosure>
 `,
       expectedJs: ALL_JS_MODULES,
       expectedStyles: ALL_STYLE_MODULES
@@ -289,26 +370,26 @@ try {
       }
     }
 
-    // Verify exact CSS module inclusion/elimination AND emitted CSS rules across all 7 components.
+    // Verify exact CSS module retention and emitted rules for every component.
     const expectedStyleSet = new Set(scenario.expectedStyles);
     for (const comp of ALL_STYLE_MODULES) {
-      const pattern = COMPONENT_CSS_PATTERNS[comp];
+      const patterns = [COMPONENT_CSS_PATTERNS[comp]].flat();
       if (expectedStyleSet.has(comp)) {
         assert.ok(
           retainedStyles.has(comp),
           `[${scenario.name}] expected style module for ${comp} to be included`
         );
-        assert.match(css, pattern, `[${scenario.name}] expected emitted CSS to contain ${comp} rules`);
+        for (const pattern of patterns) {
+          assert.match(css, pattern, `[${scenario.name}] expected emitted CSS to contain ${comp} rules`);
+        }
       } else {
         assert.ok(
           !retainedStyles.has(comp),
           `[${scenario.name}] unused style module for ${comp} was NOT eliminated`
         );
-        assert.doesNotMatch(
-          css,
-          pattern,
-          `[${scenario.name}] unused ${comp} CSS rules leaked into emitted stylesheet`
-        );
+        for (const pattern of patterns) {
+          assert.doesNotMatch(css, pattern, `[${scenario.name}] unused ${comp} CSS rules leaked into emitted stylesheet`);
+        }
       }
     }
 
@@ -320,7 +401,7 @@ try {
 
   // Verify partial barrel imports emit strictly smaller JS and CSS than importing all components.
   const full = results.get('all-components');
-  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only']) {
+  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only', 'dialog-only', 'popover-only', 'disclosure-only', 'select-only']) {
     const partial = results.get(partialName);
     assert.ok(
       partial.jsSize.raw < full.jsSize.raw && partial.cssSize.raw < full.cssSize.raw,
