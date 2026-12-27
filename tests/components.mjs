@@ -3415,7 +3415,92 @@ try {
     await check('pro');
   });
 
+  await runCase('select: writes during reset dispatch', async () => {
+    const form = sel('races');
+    const button = sel('reset-race');
+    const outcomes = {};
+    const observe = async () => {
+      await afterSelectReset();
+      await afterSelectReset();
+      const { race, raceMany } = await selectModel();
+      return [race, raceMany, ...await selectState('race', 'race-many')];
+    };
+    for (const activation of ['pointer', 'enter', 'method', 'canceled', 'same', 'fresh']) {
+      await selectAction('edit');
+      const action = activation === 'same' ? 'same-race' : activation === 'fresh' ? 'edit' : 'revise';
+      await evaluate(`window.__selectResetTrusted = false;
+        ${form}.addEventListener('reset', event => {
+          window.__selectResetTrusted = event.isTrusted;
+          ${sel(action)}.click();
+          if (${activation === 'canceled'}) event.preventDefault();
+        }, { once: true })`);
+      if (activation === 'method') await evaluate(`${form}.reset()`);
+      else if (activation === 'enter') {
+        await evaluate(`${button}.focus()`);
+        await key('Enter', 'Enter', 13);
+      } else await mouseClick('sel-reset-race');
+      assert.equal(await evaluate('window.__selectResetTrusted'), true, activation);
+      outcomes[activation] = await observe();
+    }
+    const both = ['Edited', 'Revised'];
+    const revised = ['Revised', both, selection(1, 'Revised'), [0, 'Edited', both, true, both]];
+    assert.deepEqual(outcomes, {
+      pointer: revised, enter: revised, method: revised, canceled: revised,
+      same: ['Original', [], selection(0, 'Original'), absent()],
+      fresh: ['Original', ['Edited'], selection(0, 'Original'), selection(0, 'Edited')]
+    });
+
+    // A second successful reset supersedes the listener's write. A canceled one does not.
+    for (const cancel of [false, true]) {
+      await selectAction('edit');
+      await evaluate(`${form}.addEventListener('reset', () => ${sel('revise')}.click(), { once: true });
+        ${form}.reset(); queueMicrotask(() => {
+          if (${cancel}) ${form}.addEventListener('reset', event => event.preventDefault(), { once: true });
+          ${form}.reset();
+        })`);
+      assert.deepEqual(await observe(), cancel ? revised : outcomes.same);
+    }
+
+    // The key's native edit must beat the reset listener's earlier parent write.
+    await selectAction('edit');
+    await evaluate(`(() => {
+      const node = ${sel('race')};
+      node.focus();
+      ${form}.addEventListener('reset', () => ${sel('revise')}.click(), { once: true });
+      node.addEventListener('keydown', () => node.form.reset(), { once: true });
+      node.addEventListener('change', event => {
+        window.__selectAfterWrite = [event.isTrusted, node.value];
+      }, { once: true });
+    })()`);
+    await key('End', 'End', 35);
+    assert.deepEqual(await evaluate('window.__selectAfterWrite'), [true, 'Edited']);
+    assert.deepEqual(await observe(), ['Edited', both, selection(2, 'Edited'), revised[3]]);
+
+    // A new owner can reset both controls before the first timer runs.
+    await selectAction('edit');
+    await evaluate(`${form}.addEventListener('reset', () => ${sel('revise')}.click(), { once: true });
+      ${form}.reset();
+      queueMicrotask(() => {
+        for (const node of [${sel('race')}, ${sel('race-many')}]) node.setAttribute('form', 'sel-owner-b');
+        ${sel('owner-b')}.reset();
+      })`);
+    assert.deepEqual(await observe(), outcomes.same);
+    await evaluate(`[${sel('race')}, ${sel('race-many')}].forEach(node => node.removeAttribute('form'))`);
+
+    await evaluate(`${sel('owner-b')}.addEventListener('reset', () => {
+      ${sel('write')}.click();
+      ${sel('toggle')}.click();
+    }, { once: true });
+    ${sel('owner-b')}.reset()`);
+    await afterSelectReset();
+    const disposed = await selectModel();
+    assert.deepEqual([disposed.selectPlan, disposed.attached], ['basic', 'undefined']);
+    await selectAction('toggle');
+    assert.deepEqual(await selectState('plan'), [selection(1, 'basic')]);
+  });
+
   await runCase('select: reset race', async () => {
+    await selectAction('edit');
     const form = sel('races');
     const node = sel('race');
     const snapshot = `[${node}.value, JSON.parse(${sel('model')}.value).race, new FormData(${form}).get('race')]`;
@@ -3516,7 +3601,7 @@ try {
     assert.deepEqual([settled.seenDuringChange, settled.corrected], ['A', 'C']);
     assert.deepEqual(await selectState('corrected'), [selection(2, 'C')]);
   });
-  console.log('Select cases passed: ownership, size matrix, empty versus absent, option order, scope, reset, reset race, reset with unkeyed option reordering, applied parent inputs.');
+  console.log('Select cases passed: ownership, size matrix, empty versus absent, option order, scope, reset, writes during reset dispatch, reset race, reset with unkeyed option reordering, applied parent inputs.');
 
   const txt = (id) => `document.getElementById("txt-${id}")`;
   const textModel = () => evaluate(`JSON.parse(${txt('model')}.value)`);

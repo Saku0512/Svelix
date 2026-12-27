@@ -69,10 +69,11 @@
     let contents = initialInput === undefined ? undefined : initialSelection;
     let transformed = false;
     let optionsChanged = false;
-    const pending = new Set<ReturnType<typeof setTimeout>>();
+    let revision = 0;
+    const pending = new Map<ReturnType<typeof setTimeout>, Event>();
 
     function cancelPending() {
-      for (const timer of pending) clearTimeout(timer);
+      for (const timer of pending.keys()) clearTimeout(timer);
       pending.clear();
     }
 
@@ -123,7 +124,7 @@
       transformed = false;
       previous = next;
       contents = values;
-      cancelPending();
+      revision++;
       live = values === undefined ? readSelection(node) : values;
       if (optionsChanged) syncOptions();
       else if (values !== undefined) applySelection(node, values);
@@ -147,12 +148,23 @@
     const reset = (event: Event) => {
       const form = node.form;
       if (!event.isTrusted || !form || event.target !== form) return;
-      // A trusted reset's default action can run after microtasks.
+      const atReset = revision;
+      // Trusted activation can restore native defaults after a parent write
+      // flushed during reset dispatch. Reconcile the last successful reset.
       const timer = setTimeout(() => {
         pending.delete(timer);
         if (!node.isConnected) return;
         if (event.defaultPrevented || node.form !== form) {
           if (optionsChanged && pending.size === 0) syncOptions();
+          return;
+        }
+        for (const later of pending.values()) {
+          if (later.target === form && !later.defaultPrevented) return;
+        }
+        if (revision !== atReset) {
+          if (previous === undefined) live = readSelection(node);
+          if (optionsChanged) syncOptions();
+          else if (contents !== undefined) applySelection(node, contents);
           return;
         }
         if (optionsChanged) {
@@ -161,7 +173,7 @@
         }
         if (live !== undefined || parentValue !== undefined) syncFromNode();
       }, 0);
-      pending.add(timer);
+      pending.set(timer, event);
     };
 
     node.addEventListener('change', change);

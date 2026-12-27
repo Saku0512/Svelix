@@ -1415,6 +1415,8 @@
     <Select id="sel-race-many" multiple name="extras" bind:value={raceMany} defaultValue={[]}>
       <option value="Edited">Edited</option><option value="Revised">Revised</option>
     </Select>
+    <button type="reset" id="sel-reset-race">Reset selections</button>
+    <button type="button" id="sel-same-race" onclick={() => (race = 'Edited')}>Repeat scalar value</button>
   </form>
 
   {#snippet letters(options: string[])}
