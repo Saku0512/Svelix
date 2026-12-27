@@ -67,6 +67,7 @@
     // Another attachment may have updated the parent since initial render.
     let previous = initialInput;
     let contents = initialInput === undefined ? undefined : initialSelection;
+    let transformed = false;
     let optionsChanged = false;
     const pending = new Set<ReturnType<typeof setTimeout>>();
 
@@ -79,11 +80,15 @@
       live = readSelection(node);
       if (parentValue !== undefined) {
         value = live;
-        // A function binding can transform the write. Leave its result for the
-        // parent effect unless the node already reflects that value.
-        if (sameContents(parentValue, live)) {
-          previous = parentValue;
+        const result = parentValue;
+        if (sameContents(result, live)) {
+          transformed = false;
+          previous = result;
           contents = snapshot(previous);
+        } else if (result !== previous || !sameContents(result, contents)) {
+          // A setter transformed the edit. The callback can still restore the
+          // previous input, which must reach the node even if the values match.
+          transformed = true;
         }
       }
     }
@@ -114,7 +119,8 @@
     $effect(() => {
       const next = parentValue;
       const values = snapshot(next);
-      if (next === previous && sameContents(values, contents)) return;
+      if (!transformed && next === previous && sameContents(values, contents)) return;
+      transformed = false;
       previous = next;
       contents = values;
       cancelPending();

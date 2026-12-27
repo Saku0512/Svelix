@@ -3508,6 +3508,13 @@ try {
     assert.deepEqual({ before, normalized }, { before: selection(0, 'A'), normalized: selection(0, 'A') });
     await afterSelectReset('binding');
     assert.deepEqual(await selectState('before-attach', 'normalized'), [selection(2, 'C'), selection(2, 'C')]);
+
+    await selectKey('corrected', 'ArrowUp');
+    await evaluate('new Promise(resolve => setTimeout(() => setTimeout(resolve, 0), 0))');
+    const settled = await selectModel();
+    assert.deepEqual(settled.selectEvents.at(-1).slice(0, 5), ['sel-corrected', 'change', 'B', 1, true]);
+    assert.deepEqual([settled.seenDuringChange, settled.corrected], ['A', 'C']);
+    assert.deepEqual(await selectState('corrected'), [selection(2, 'C')]);
   });
   console.log('Select cases passed: ownership, size matrix, empty versus absent, option order, scope, reset, reset race, reset with unkeyed option reordering, applied parent inputs.');
 

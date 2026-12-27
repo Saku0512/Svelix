@@ -292,6 +292,8 @@
     action, letters: ['A', 'B', 'C'], compact: 'C', list: 'C' as string | null, many: ['C']
   })));
   let normalized = $state('C');
+  let corrected = $state('C');
+  let seenDuringChange = $state<string>();
   let beforeAttachment = $state('C');
   const changeBeforeSelect: Attachment<HTMLSpanElement> = () => { beforeAttachment = 'A'; };
   let cleanups = $state(0);
@@ -1400,6 +1402,15 @@
       bind:value={() => normalized, (next) => { normalized = next === 'B' ? 'A' : next; }}>
       {@render letters(['A', 'B', 'C'])}
     </Select>
+    <Select id="sel-corrected" name="corrected"
+      bind:value={() => corrected, (next) => { corrected = next === 'B' ? 'A' : next; }}
+      onchange={(event) => {
+        logSelect(event);
+        seenDuringChange = corrected;
+        corrected = 'C';
+      }}>
+      {@render letters(['A', 'B', 'C'])}
+    </Select>
   </form>
 
   <button type="button" id="sel-update" onclick={() => {
@@ -1445,7 +1456,7 @@
     selectPlan, selectList, selectNoEmpty, selectMany, original, selectConfig, input: selectConfig.value,
     multiInput, otherPlan, race, raceMany, submitted, selectEvents, cleanups, attached: selectedNode?.id,
     compactSizes, largerSizes, sizeInput, freshArray: selectMany !== previousMany,
-    normalized, beforeAttachment, reorderCases
+    normalized, corrected, seenDuringChange, beforeAttachment, reorderCases
   }, (_, value) => value === undefined ? 'undefined' : value)}</output>
 
   <Select id="sel-light" />
