@@ -4,6 +4,7 @@
     Button,
     Checkbox,
     Dialog,
+    Disclosure,
     Input,
     Label,
     Popover,
@@ -215,6 +216,47 @@
     if (vetoPopover) event.preventDefault();
     recordPopoverEvent('callback', event.currentTarget, event);
   }
+
+  let disclosureInput = $state<boolean | undefined>(true);
+  let disclosureBound = $state(false);
+  let disclosurePeerOpen = $state(false);
+  let disclosurePeerName = $state('faq');
+  let disclosureUpdate = $state(0);
+  let mountDisclosure = $state(true);
+  let disclosureNode = $state.raw<HTMLDetailsElement>();
+  let disclosureCleanups = $state(0);
+  let disclosureInvalid = $state(0);
+  let disclosureSubmissions = $state<[string, FormDataEntryValue][]>([]);
+  const disclosureEventIds = new WeakMap<Event, number>();
+  let disclosureEventId = 0;
+  let disclosureEvents = $state<ReturnType<typeof describeDisclosureEvent>[]>([]);
+  const disclosureNames = {
+    undefined: undefined, null: null, empty: '', faq: 'faq', upper: 'FAQ',
+    padded: ' faq ', space: ' ', spaces: '  '
+  };
+
+  function describeDisclosureEvent(listener: string, node: HTMLDetailsElement, event: ToggleEvent) {
+    let identity = disclosureEventIds.get(event);
+    if (identity === undefined) disclosureEventIds.set(event, (identity = ++disclosureEventId));
+    return {
+      listener, identity, type: event.type, target: (event.target as HTMLElement).id,
+      currentTarget: node.id, cancelable: event.cancelable, canceled: event.defaultPrevented,
+      open: node.open, oldState: event.oldState, newState: event.newState, trusted: event.isTrusted
+    };
+  }
+
+  const captureDisclosure: Attachment<HTMLDetailsElement> = (node) => {
+    disclosureNode = node;
+    const observe = (event: ToggleEvent) => {
+      disclosureEvents.push(describeDisclosureEvent('native', node, event));
+    };
+    node.addEventListener('toggle', observe, true);
+    return () => {
+      node.removeEventListener('toggle', observe, true);
+      disclosureNode = undefined;
+      disclosureCleanups += 1;
+    };
+  };
 </script>
 
 <section data-svelix-theme="light">
@@ -1065,7 +1107,108 @@
   <div id="pop-anonymous"><Popover /></div>
 </section>
 
+{#snippet disclosureSummary()}
+  <span aria-hidden="true">★</span> Second answer
+{/snippet}
+
+<!-- Keep the preceding fixtures' page height while testing popover placement and pointer actions. -->
+<div id="disc-fixtures" hidden>
+  <section id="disc-examples">
+    <button id="disc-start" type="button">Start</button>
+    <Disclosure id="disc-faq" summary="A < B" name="faq" data-updated={disclosureUpdate}>
+      <p id="disc-description">First answer</p>
+      <button id="disc-answer" type="button">Use first answer</button>
+    </Disclosure>
+    <Disclosure id="disc-peer" summary={disclosureSummary} name={disclosurePeerName} bind:open={disclosurePeerOpen} />
+    <details id="disc-native" name="faq">
+      <summary>Native answer</summary>
+      <button id="disc-native-answer" type="button">Use native answer</button>
+    </details>
+    <button id="disc-after-native" type="button">After native answer</button>
+    <details id="disc-space-native" name=" "><summary>Native whitespace answer</summary></details>
+
+    <Disclosure id="disc-omitted" summary="Omitted state" />
+    <Disclosure id="disc-undefined" summary="Undefined state" open={undefined} />
+    <Disclosure id="disc-expanded" summary="Initially expanded" open />
+    <Disclosure id="disc-one-way" summary="One-way state" open={disclosureInput} data-updated={disclosureUpdate} />
+    {#if mountDisclosure}
+      <Disclosure
+        id="disc-bound"
+        class="disclosure-fixture"
+        style="--fixture-disclosure: forwarded"
+        data-disclosure-kind="binding"
+        aria-describedby="disc-explanation"
+        summary="Bound answer"
+        bind:open={disclosureBound}
+        {@attach captureDisclosure}
+        ontoggle={(event) => {
+          event.preventDefault();
+          disclosureEvents.push(describeDisclosureEvent('callback', event.currentTarget, event));
+        }}
+      />
+    {/if}
+    <p id="disc-explanation">Bound disclosure description</p>
+    <button id="disc-update" type="button" onclick={() => (disclosureUpdate += 1)}>Unrelated update</button>
+    <button id="disc-one-way-false" type="button" onclick={() => (disclosureInput = false)}>Close one-way</button>
+    <button id="disc-one-way-true" type="button" onclick={() => (disclosureInput = true)}>Open one-way</button>
+    <button id="disc-one-way-release" type="button" onclick={() => (disclosureInput = undefined)}>Release one-way</button>
+    <button id="disc-parent-write" type="button" onclick={() => (disclosureBound = !disclosureBound)}>Write bound state</button>
+    <button id="disc-remount" type="button" onclick={() => (mountDisclosure = !mountDisclosure)}>Toggle fixture mount</button>
+    <button id="disc-clear-events" type="button" onclick={() => (disclosureEvents = [])}>Clear toggle events</button>
+    <button id="disc-rename" type="button" onclick={() => {
+      disclosurePeerName = disclosurePeerName === 'faq' ? 'other' : 'faq';
+    }}>Rename group member</button>
+    <button id="disc-space-name" type="button" onclick={() => (disclosurePeerName = ' ')}>Join whitespace group</button>
+
+    <Disclosure id="disc-name-absent" summary="Absent name" />
+    {#each Object.entries(disclosureNames) as [label, name] (label)}
+      <Disclosure id={`disc-name-${label}`} summary={label} {name} />
+    {/each}
+    <Disclosure id="disc-other-tree" summary="Separate tree" name="faq" />
+
+    <form id="disc-form" onsubmit={(event) => {
+      event.preventDefault();
+      disclosureSubmissions = [...new FormData(event.currentTarget, event.submitter)];
+    }}>
+      <Disclosure id="disc-form-details" summary="Form options" name="disc-form-group">
+        <label>Reference <input id="disc-form-input" name="reference" value="Original" required
+          oninvalid={() => (disclosureInvalid += 1)} /></label>
+      </Disclosure>
+      <button id="disc-submit" name="action" value="save" type="submit">Save reference</button>
+      <button id="disc-reset" type="reset">Reset reference</button>
+    </form>
+    <output id="disc-model" hidden>{JSON.stringify({
+      input: disclosureInput ?? 'undefined', bound: disclosureBound, peer: disclosurePeerOpen,
+      attached: disclosureNode?.id ?? 'undefined', cleanups: disclosureCleanups,
+      invalid: disclosureInvalid, submissions: disclosureSubmissions, events: disclosureEvents
+    })}</output>
+  </section>
+
+  <section id="disc-styles">
+    <Disclosure id="disc-light" summary="Default theme">Default body</Disclosure>
+    <section data-svelix-theme="dark">
+      <Disclosure id="disc-dark" summary="Dark theme" />
+      <section data-svelix-theme="light">
+        <Disclosure id="disc-nested-light" summary="Nested light theme" />
+      </section>
+      <Disclosure id="disc-token" summary="Token override" style="--svelix-background: rgb(124 58 237)" />
+      <Disclosure id="disc-class" summary="Class override" class="consumer-disclosure" open>Styled body</Disclosure>
+      <details id="disc-host"><summary>Adjacent native details</summary></details>
+    </section>
+    <button id="disc-focus-start" type="button">Before keyboard focus</button>
+    <Disclosure id="disc-focus" summary="Keyboard focus" />
+  </section>
+</div>
+
 <style>
+  :global(.consumer-disclosure) {
+    background-color: rgb(4 120 87);
+  }
+
+  :global(.consumer-disclosure[open] > summary) {
+    margin-block-end: 21px;
+  }
+
   :global(.help:popover-open) {
     background-color: rgb(4 120 87);
     inset: 2rem auto auto 1rem;

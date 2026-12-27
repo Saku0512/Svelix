@@ -30,12 +30,13 @@ ensureFreshDist(root);
 
 const workDir = mkdtempSync(join(tmpdir(), 'svelix-bundle-'));
 
-// Every shipped runtime module in dist/ corresponding to the 9 public exports
+// Every shipped runtime module in dist/ corresponding to the public exports
 // plus the internal RadioGroup context module.
 const ALL_JS_MODULES = [
   'Button.svelte',
   'Checkbox.svelte',
   'Dialog.svelte',
+  'Disclosure.svelte',
   'Input.svelte',
   'Label.svelte',
   'Popover.svelte',
@@ -50,6 +51,7 @@ const ALL_STYLE_MODULES = [
   'Button.svelte',
   'Checkbox.svelte',
   'Dialog.svelte',
+  'Disclosure.svelte',
   'Input.svelte',
   'Label.svelte',
   'Popover.svelte',
@@ -64,6 +66,10 @@ const COMPONENT_CSS_PATTERNS = {
   'Button.svelte': /:where\(button\[data-svelix-variant/,
   'Checkbox.svelte': /:where\(input\[type=['"]?checkbox['"]?\][^\)]*\)\{[^}]*inline-size:\s*1\.25em/,
   'Dialog.svelte': /:where\(dialog(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)::backdrop/,
+  'Disclosure.svelte': [
+    /:where\(details(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
+    /:where\(summary(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/
+  ],
   'Input.svelte': /::placeholder/,
   'Label.svelte': /:where\(label[^\)]*\)\{[^}]*font-weight:\s*500/,
   'Popover.svelte': /:where\(div\[popover\](?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
@@ -248,9 +254,20 @@ try {
       expectedStyles: ['Popover.svelte']
     },
     {
+      name: 'disclosure-only',
+      app: `<script>
+  import { Disclosure } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Disclosure summary="Details">More information</Disclosure>
+`,
+      expectedJs: ['Disclosure.svelte'],
+      expectedStyles: ['Disclosure.svelte']
+    },
+    {
       name: 'all-components',
       app: `<script>
-  import { Button, Checkbox, Dialog, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
   import '@saku0512/svlix/styles.css';
   let val = $state('');
   let checked = $state(false);
@@ -266,6 +283,7 @@ try {
 <Button>Submit</Button>
 <Dialog aria-label="Inspector">Dialog content</Dialog>
 <Popover>Contextual help</Popover>
+<Disclosure summary="Details">More information</Disclosure>
 `,
       expectedJs: ALL_JS_MODULES,
       expectedStyles: ALL_STYLE_MODULES
@@ -319,26 +337,26 @@ try {
       }
     }
 
-    // Verify exact CSS module inclusion/elimination AND emitted CSS rules across all 7 components.
+    // Verify exact CSS module retention and emitted rules for every component.
     const expectedStyleSet = new Set(scenario.expectedStyles);
     for (const comp of ALL_STYLE_MODULES) {
-      const pattern = COMPONENT_CSS_PATTERNS[comp];
+      const patterns = [COMPONENT_CSS_PATTERNS[comp]].flat();
       if (expectedStyleSet.has(comp)) {
         assert.ok(
           retainedStyles.has(comp),
           `[${scenario.name}] expected style module for ${comp} to be included`
         );
-        assert.match(css, pattern, `[${scenario.name}] expected emitted CSS to contain ${comp} rules`);
+        for (const pattern of patterns) {
+          assert.match(css, pattern, `[${scenario.name}] expected emitted CSS to contain ${comp} rules`);
+        }
       } else {
         assert.ok(
           !retainedStyles.has(comp),
           `[${scenario.name}] unused style module for ${comp} was NOT eliminated`
         );
-        assert.doesNotMatch(
-          css,
-          pattern,
-          `[${scenario.name}] unused ${comp} CSS rules leaked into emitted stylesheet`
-        );
+        for (const pattern of patterns) {
+          assert.doesNotMatch(css, pattern, `[${scenario.name}] unused ${comp} CSS rules leaked into emitted stylesheet`);
+        }
       }
     }
 
@@ -350,7 +368,7 @@ try {
 
   // Verify partial barrel imports emit strictly smaller JS and CSS than importing all components.
   const full = results.get('all-components');
-  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only', 'dialog-only', 'popover-only']) {
+  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only', 'dialog-only', 'popover-only', 'disclosure-only']) {
     const partial = results.get(partialName);
     assert.ok(
       partial.jsSize.raw < full.jsSize.raw && partial.cssSize.raw < full.cssSize.raw,

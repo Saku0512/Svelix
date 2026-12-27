@@ -225,9 +225,10 @@ try {
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...text });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
   };
-  const mouseClick = async (id) => {
+  const mouseClick = async (id, childSelector) => {
     const box = await evaluate(`(() => {
-      const element = document.getElementById(${JSON.stringify(id)});
+      const root = document.getElementById(${JSON.stringify(id)});
+      const element = ${childSelector ? `root.querySelector(${JSON.stringify(childSelector)})` : 'root'};
       element.scrollIntoView({ block: 'center', inline: 'center' });
       const rect = element.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, id: element.id };
@@ -263,9 +264,10 @@ try {
     }
   };
 
-  const getAxNode = async (id) => {
+  const getAxNode = async (id, childSelector) => {
+    const root = `document.getElementById(${JSON.stringify(id)})`;
     const resolved = await send('Runtime.evaluate', {
-      expression: `document.getElementById(${JSON.stringify(id)})`,
+      expression: childSelector ? `${root}.querySelector(${JSON.stringify(childSelector)})` : root,
       returnByValue: false
     });
     if (!resolved.result?.objectId) throw new Error(`Element #${id} not found for AX inspection`);
@@ -2732,6 +2734,322 @@ try {
       await popMethods('pop-help', 'hidePopover()');
     }
   });
+
+  const discNode = (id) => `document.getElementById(${JSON.stringify(id)})`;
+  const discSummary = (id) => `${discNode(id)}.querySelector('summary')`;
+  const discOpen = (...ids) => evaluate(`[${ids.map((id) => `${discNode(id)}.open`).join(', ')}]`);
+  const discState = () => evaluate(`JSON.parse(${discNode('disc-model')}.value)`);
+  const discWait = async (description, predicate) => {
+    const deadline = Date.now() + 5000;
+    do {
+      const state = await discState();
+      if (predicate(state)) return state;
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
+    } while (Date.now() < deadline);
+    assert.fail(`Disclosure timed out waiting for ${description}: ${JSON.stringify(await discState())}`);
+  };
+  const discShiftTab = async () => {
+    const options = { key: 'Tab', code: 'Tab', modifiers: 8, windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 };
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...options });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...options });
+  };
+
+  await evaluate(`${discNode('disc-fixtures')}.hidden = false`);
+  await runCase('disclosure: summary navigation', async () => {
+    assert.deepEqual(await evaluate(`(() => {
+      const faq = ${discNode('disc-faq')};
+      const summary = ${discSummary('disc-faq')};
+      const snippet = ${discSummary('disc-peer')};
+      const nativeSummary = ${discSummary('disc-native')};
+      return [
+        faq.tagName, faq.firstElementChild === summary, summary.textContent, summary.innerHTML.includes('&lt;'),
+        [...faq.children].map((node) => node.tagName), faq.querySelectorAll('#disc-answer').length,
+        snippet.querySelector('span').getAttribute('aria-hidden'), snippet.parentElement.children.length,
+        [summary, snippet].every((node) => !node.hasAttribute('role') && !node.hasAttribute('aria-expanded')),
+        getComputedStyle(summary).display, getComputedStyle(nativeSummary).display,
+        getComputedStyle(summary).listStyleType === getComputedStyle(nativeSummary).listStyleType,
+        getComputedStyle(summary).listStyleType !== 'none'
+      ];
+    })()`), ['DETAILS', true, 'A < B', true, ['SUMMARY', 'P', 'BUTTON'], 1, 'true', 1, true, 'list-item', 'list-item', true, true]);
+
+    const ax = await getAxNode('disc-faq', 'summary');
+    assert.equal(ax.role, (await getAxNode('disc-native', 'summary')).role);
+    assert.equal(ax.name, 'A < B');
+    assert.equal((await getAxNode('disc-peer', 'summary')).name.trim(), 'Second answer');
+    assert.equal(ax.properties.expanded, false);
+    assert.equal((await getAxNode('disc-answer')).ignored, true);
+
+    for (const [id, body, next] of [
+      ['disc-faq', 'disc-answer', discSummary('disc-peer')],
+      ['disc-native', 'disc-native-answer', discNode('disc-after-native')]
+    ]) {
+      const summary = discSummary(id);
+      if (id === 'disc-faq') {
+        await evaluate(`${discNode('disc-start')}.focus()`);
+        await key('Tab', 'Tab', 9);
+        assert.equal(await evaluate(`document.activeElement === ${summary}`), true);
+      }
+      await mouseClick(id, 'summary');
+      assert.deepEqual(await discOpen(id), [true]);
+      assert.equal(await evaluate(`document.activeElement === ${summary}`), true);
+      if (id === 'disc-faq') {
+        assert.equal((await getAxNode(id, 'summary')).properties.expanded, true);
+        const answer = await getAxNode(body);
+        assert.deepEqual([answer.ignored, answer.role, answer.name], [false, 'button', 'Use first answer']);
+      }
+      await key('Tab', 'Tab', 9);
+      assert.equal(await evaluate(`document.activeElement === ${discNode(body)}`), true);
+      await discShiftTab();
+      assert.equal(await evaluate(`document.activeElement === ${summary}`), true);
+      await key('Enter', 'Enter', 13);
+      assert.deepEqual(await discOpen(id), [false]);
+      assert.equal(await evaluate(`document.activeElement === ${summary}`), true);
+      await key('Tab', 'Tab', 9);
+      assert.equal(await evaluate(`document.activeElement === ${next}`), true);
+      await discShiftTab();
+      assert.equal(await evaluate(`document.activeElement === ${summary}`), true);
+      await key(' ', 'Space', 32);
+      assert.deepEqual(await discOpen(id), [true]);
+      assert.equal(await evaluate(`document.activeElement === ${summary}`), true);
+      await mouseClick(id, 'summary');
+      assert.deepEqual(await discOpen(id), [false]);
+    }
+  });
+
+  await runCase('disclosure: state ownership', async () => {
+    assert.deepEqual(await discOpen('disc-omitted', 'disc-undefined', 'disc-expanded', 'disc-one-way', 'disc-bound'),
+      [false, false, true, true, false]);
+    await mouseClick('disc-faq', 'summary');
+    await mouseClick('disc-one-way', 'summary');
+    await invokeFixtureControl('disc-update');
+    assert.deepEqual(await discOpen('disc-faq', 'disc-one-way'), [true, false]);
+    assert.equal((await discState()).input, true, 'native toggling leaves the one-way parent input unchanged');
+    await invokeFixtureControl('disc-one-way-false');
+    await invokeFixtureControl('disc-one-way-true');
+    assert.deepEqual(await discOpen('disc-one-way'), [true]);
+    await invokeFixtureControl('disc-one-way-release');
+    assert.deepEqual(await discOpen('disc-one-way'), [true]);
+    assert.equal((await discState()).input, 'undefined');
+    await invokeFixtureControl('disc-one-way-false');
+    assert.deepEqual(await discOpen('disc-one-way'), [false]);
+    await mouseClick('disc-faq', 'summary');
+
+    await mouseClick('disc-bound', 'summary');
+    await discWait('the binding after a native open', ({ bound }) => bound === true);
+    await invokeFixtureControl('disc-parent-write');
+    assert.deepEqual(await discOpen('disc-bound'), [false]);
+    await discWait('the bound close event', ({ events }) => events.length === 4);
+    await invokeFixtureControl('disc-clear-events');
+    const bound = discNode('disc-bound');
+    const native = discNode('disc-native');
+    const rapid = (node) => `${node}.open = true; ${node}.open = false; ${node}.open = true;`;
+    await evaluate(`(() => {
+      window.__discNativeEvents = [];
+      ${native}.addEventListener('toggle', (event) => {
+        window.__discNativeEvents.push({
+          type: event.type, cancelable: event.cancelable, canceled: event.defaultPrevented,
+          open: event.currentTarget.open, oldState: event.oldState, newState: event.newState, trusted: event.isTrusted
+        });
+      }, { once: true });
+      ${rapid(bound)}
+      ${rapid(native)}
+    })()`);
+    assert.deepEqual(await discOpen('disc-bound', 'disc-native'), [true, true]);
+    const { events } = await discWait('coalesced transition and bound final state',
+      ({ bound, events }) => bound && events.length === 2);
+    assert.deepEqual(events.map(({ listener }) => listener), ['native', 'callback']);
+    assert.deepEqual(events.map(({ target, currentTarget }) => [target, currentTarget]),
+      [['disc-bound', 'disc-bound'], ['disc-bound', 'disc-bound']]);
+    const [{ listener, identity, target, currentTarget, ...nativeState }] = events;
+    assert.deepEqual(events[1], { listener: 'callback', identity, target, currentTarget, ...nativeState });
+    assert.deepEqual(nativeState, {
+      type: 'toggle', cancelable: false, canceled: false, open: true,
+      oldState: 'closed', newState: 'open', trusted: true
+    });
+    assert.deepEqual(await evaluate('window.__discNativeEvents'), [nativeState]);
+    await evaluate(`${native}.open = false`);
+    await invokeFixtureControl('disc-parent-write');
+    await discWait('final close delivery', ({ bound, events }) => !bound && events.length === 4);
+    assert.deepEqual(await discOpen('disc-bound'), [false]);
+  });
+
+  await runCase('disclosure: exact names', async () => {
+    const native = await evaluate(`(() => {
+      const first = document.createElement('details');
+      const second = document.createElement('details');
+      first.setAttribute('name', 'disc-probe');
+      second.setAttribute('name', 'disc-probe');
+      document.body.append(first, second);
+      try {
+        first.open = true;
+        second.open = true;
+        const opened = [first.open, second.open];
+        const exclusive = !first.open && second.open;
+        first.setAttribute('name', 'disc-probe-other');
+        first.open = true;
+        first.setAttribute('name', 'disc-probe');
+        return { opened, exclusive, renamed: [second.open, first.open] };
+      } finally {
+        first.remove();
+        second.remove();
+      }
+    })()`);
+    assert.deepEqual(native.opened, [!native.exclusive, true], 'native probe opens the requested member');
+    console.log(`Native details name grouping: ${native.exclusive ? 'supported' : 'unavailable (independent behavior)'}.`);
+    const labels = ['absent', 'undefined', 'null', 'empty', 'faq', 'upper', 'padded', 'space', 'spaces'];
+    const ids = labels.map((label) => `disc-name-${label}`);
+    assert.deepEqual(await evaluate(`[${ids.map((id) => discNode(id)).join(', ')}]
+      .map((node) => node.getAttribute('name'))`),
+    [null, null, null, null, 'faq', 'FAQ', ' faq ', ' ', '  ']);
+    for (const id of ids) await mouseClick(id, 'summary');
+    assert.deepEqual(await discOpen(...ids), ids.map(() => true), 'distinct and unnamed sections remain open together');
+    for (const id of ids) await mouseClick(id, 'summary');
+
+    const faq = 'disc-faq';
+    const peer = 'disc-peer';
+    const plain = 'disc-native';
+    const space = 'disc-space-native';
+    await mouseClick(faq, 'summary');
+    await mouseClick(peer, 'summary');
+    assert.deepEqual(await discOpen(faq, peer), [!native.exclusive, true]);
+    await discWait('the bound group member opening', ({ peer }) => peer);
+    await mouseClick(plain, 'summary');
+    assert.deepEqual(await discOpen(faq, peer, plain), [!native.exclusive, !native.exclusive, true]);
+    await discWait('the binding after opening a plain same-name member', ({ peer }) => peer === !native.exclusive);
+    if (native.exclusive) {
+      await mouseClick(faq, 'summary');
+      assert.deepEqual(await discOpen(faq, plain), [true, false], 'a Disclosure also closes a plain group member');
+      await mouseClick(plain, 'summary');
+    }
+    await mouseClick(plain, 'summary');
+    assert.deepEqual(await discOpen(plain), [false]);
+    if (!native.exclusive) {
+      await mouseClick(faq, 'summary');
+      await mouseClick(peer, 'summary');
+      await discWait('independent closing in the no-grouping branch', ({ peer }) => !peer);
+    }
+    assert.deepEqual(await discOpen(faq, peer, plain), [false, false, false], 'the last open section can close');
+
+    await mouseClick(faq, 'summary');
+    await invokeFixtureControl('disc-rename');
+    assert.equal(await evaluate(`${discNode(peer)}.getAttribute('name')`), 'other');
+    await mouseClick(peer, 'summary');
+    assert.deepEqual(await discOpen(faq, peer), [true, true]);
+    await discWait('the differently named member opening', ({ peer }) => peer);
+    await invokeFixtureControl('disc-rename');
+    assert.equal(await evaluate(`${discNode(peer)}.getAttribute('name')`), 'faq');
+    assert.deepEqual(await discOpen(faq, peer), native.renamed);
+    await discWait('the binding after a reactive rename', ({ peer }) => peer === native.renamed[1]);
+
+    await invokeFixtureControl('disc-space-name');
+    assert.equal(await evaluate(`${discNode(peer)}.getAttribute('name')`), ' ');
+    if (!(await discOpen(peer))[0]) await mouseClick(peer, 'summary');
+    await discWait('the bound whitespace member opening', ({ peer }) => peer);
+    await mouseClick(space, 'summary');
+    assert.deepEqual(await discOpen(peer, space), [!native.exclusive, true]);
+    await discWait('the binding after the native whitespace-only peer opens', ({ peer }) => peer === !native.exclusive);
+
+    assert.deepEqual(await evaluate(`(() => {
+      const first = ${discNode(faq)};
+      const second = ${discNode('disc-other-tree')};
+      const anchor = second.nextSibling;
+      const parent = second.parentNode;
+      const host = document.createElement('div');
+      document.body.append(host);
+      const shadow = host.attachShadow({ mode: 'open' });
+      shadow.append(second);
+      try {
+        first.open = second.open = true;
+        return [first.open, second.open, first.getRootNode() !== second.getRootNode(),
+          first.getAttribute('name') === second.getAttribute('name')];
+      } finally {
+        second.open = false;
+        parent.insertBefore(second, anchor);
+        host.remove();
+      }
+    })()`), [true, true, true, true]);
+  });
+
+  await runCase('disclosure: collapsed controls', async () => {
+    const form = discNode('disc-form');
+    const input = discNode('disc-form-input');
+    const details = 'disc-form-details';
+    await mouseClick(details, 'summary');
+    await evaluate(`window.__disclosureFormControl = ${input}; ${input}.value = '';`);
+    await mouseClick(details, 'summary');
+    assert.deepEqual(await discOpen(details), [false]);
+    assert.deepEqual(await evaluate(`[${input} === window.__disclosureFormControl,
+      ${input}.form === ${form}, ${input}.willValidate, ${input}.checkValidity(), ${input}.validity.valueMissing]`),
+    [true, true, true, false, true]);
+    assert.equal((await discState()).invalid, 1);
+    await evaluate(`${input}.value = 'Retained'`);
+    await mouseClick('disc-submit');
+    assert.deepEqual((await discState()).submissions, [['reference', 'Retained'], ['action', 'save']]);
+    await mouseClick('disc-reset');
+    assert.deepEqual(await evaluate(`[${input} === window.__disclosureFormControl, ${input}.value]`), [true, 'Original']);
+    assert.deepEqual(await discOpen(details), [false]);
+    await mouseClick(details, 'summary');
+    await evaluate(`${input}.value = 'Changed'`);
+    await mouseClick('disc-reset');
+    assert.deepEqual(await discOpen(details), [true]);
+    assert.equal(await evaluate(`${input}.value`), 'Original');
+  });
+
+  await runCase('disclosure: scope', async () => {
+    const bound = discNode('disc-bound');
+    assert.deepEqual(await evaluate(`[
+      ${bound}.tagName, ${bound}.parentElement.id, ${bound}.classList.contains('disclosure-fixture'),
+      ${bound}.style.getPropertyValue('--fixture-disclosure').trim(), ${bound}.dataset.disclosureKind,
+      ${bound}.getAttribute('aria-describedby'), ${bound}.hasAttribute('data-svelix-ssr')
+    ]`), ['DETAILS', 'disc-examples', true, 'forwarded', 'binding', 'disc-explanation', false]);
+    const scopes = ['disc-light', 'disc-dark', 'disc-nested-light', 'disc-token', 'disc-class', 'disc-host'];
+    assert.deepEqual(await evaluate(`[${scopes.map(discNode).join(', ')}]
+      .map((node) => getComputedStyle(node).backgroundColor)`),
+    ['rgb(255, 255, 255)', 'rgb(15, 23, 42)', 'rgb(255, 255, 255)', 'rgb(124, 58, 237)', 'rgb(4, 120, 87)', 'rgba(0, 0, 0, 0)']);
+    const light = discNode('disc-light');
+    const summary = discSummary('disc-light');
+    assert.equal(await evaluate(`getComputedStyle(${summary}).marginBlockEnd`), '0px');
+    await mouseClick('disc-light', 'summary');
+    assert.deepEqual(await evaluate(`[
+      getComputedStyle(${summary}).marginBlockEnd,
+      getComputedStyle(${discSummary('disc-class')}).marginBlockEnd,
+      getComputedStyle(${discSummary('disc-host')}).display,
+      getComputedStyle(${discNode('disc-host')}).borderBlockStartWidth,
+      getComputedStyle(${light}).borderBlockStartWidth
+    ]`), ['8px', '21px', 'list-item', '0px', '1px']);
+
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+    try {
+      await evaluate(`${discNode('disc-focus-start')}.focus()`);
+      await key('Tab', 'Tab', 9);
+      const focus = discSummary('disc-focus');
+      assert.deepEqual(await evaluate(`[
+        matchMedia('(forced-colors: active)').matches, document.activeElement === ${focus},
+        ${focus}.matches(':focus-visible'), getComputedStyle(${focus}).outlineStyle,
+        getComputedStyle(${focus}).outlineWidth, getComputedStyle(${focus}).outlineOffset,
+        getComputedStyle(${discNode('disc-focus')}).borderStyle
+      ]`), [true, true, true, 'solid', '2px', '2px', 'solid']);
+    } finally {
+      await send('Emulation.setEmulatedMedia', { features: [] });
+    }
+
+    assert.equal((await discState()).attached, 'disc-bound');
+    await invokeFixtureControl('disc-clear-events');
+    await evaluate(`window.__removedDisclosure = ${bound}`);
+    await invokeFixtureControl('disc-remount');
+    assert.equal(await evaluate('window.__removedDisclosure.isConnected'), false);
+    const removed = await discState();
+    assert.deepEqual([removed.attached, removed.cleanups], ['undefined', 1]);
+    await evaluate("window.__removedDisclosure.dispatchEvent(new Event('toggle'))");
+    assert.deepEqual((await discState()).events, [], 'the detached node has no remaining toggle listeners');
+    await invokeFixtureControl('disc-remount');
+    assert.deepEqual(await evaluate(`[${bound} === window.__removedDisclosure, ${bound}.hasAttribute('data-svelix-ssr')]`),
+      [false, false]);
+    assert.equal((await discState()).attached, 'disc-bound');
+    await mouseClick('disc-bound', 'summary');
+    await discWait('both listeners on the replacement node', ({ events }) => events.length === 2);
+  });
+  console.log('Disclosure cases passed: summary navigation, state ownership, exact names, collapsed controls, scope.');
 
   assert.deepEqual(pageErrors, [], 'unexpected browser runtime or console errors');
   console.log(`Component fixture passed in ${executable}.`);

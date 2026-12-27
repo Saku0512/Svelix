@@ -5,6 +5,7 @@
     Button,
     Checkbox,
     Dialog,
+    Disclosure,
     Input,
     Label,
     Popover,
@@ -42,6 +43,26 @@
     node.dataset.capturedPopover = 'true';
     return () => { delete node.dataset.capturedPopover; };
   };
+
+  let faqOpen = $state(true);
+  let peerOpen = $state(false);
+  let freshDisclosure = $state(false);
+  let showDisclosureCollision = $state(true);
+  let disclosureEvents = $state<string[]>([]);
+  const disclosureNames = {
+    undefined: undefined, null: null, empty: '', faq: 'faq', upper: 'FAQ',
+    padded: ' faq ', space: ' ', spaces: '  '
+  };
+  const captureDisclosure: Attachment<HTMLDetailsElement> = (node) => {
+    node.dataset.capturedDisclosure = JSON.stringify([
+      node.open, node.getAttribute('data-svelix-ssr'), node.hasAttribute('data-svelix-ssr-x')
+    ]);
+    return () => { delete node.dataset.capturedDisclosure; };
+  };
+
+  function onDisclosureToggle(event: ToggleEvent & { currentTarget: HTMLDetailsElement }) {
+    disclosureEvents.push(`${event.currentTarget.id}:${event.oldState}:${event.newState}`);
+  }
 
   onMount(() => {
     document.body.dataset.hydrated = 'true';
@@ -145,4 +166,36 @@
   </section>
   <output id="ssr-popover-attachments">{popoverAttachments}</output>
   <output id="ssr-popover-events">{JSON.stringify(popoverEvents)}</output>
+
+  {#snippet peerSummary()}
+    <span aria-hidden="true">★</span> Second answer
+  {/snippet}
+
+  <section id="ssr-disclosures">
+    <Disclosure id="ssr-faq" summary="A < B" name="faq" bind:open={faqOpen}
+      ontoggle={onDisclosureToggle} {@attach captureDisclosure}>
+      <p id="ssr-faq-text">First answer</p>
+      <span id="ssr-faq-extra">More information</span>
+    </Disclosure>
+    <Disclosure id="ssr-peer" summary={peerSummary} name="faq" bind:open={peerOpen}
+      ontoggle={onDisclosureToggle} {@attach captureDisclosure} />
+    <Disclosure id="ssr-expanded" summary="Initially expanded" open data-updated={freshDisclosure}
+      ontoggle={onDisclosureToggle} {@attach captureDisclosure}>Initially visible answer</Disclosure>
+    {#if showDisclosureCollision}
+      <Disclosure id="ssr-disclosure-collision" summary="Caller-owned marker" data-svelix-ssr="user"
+        data-updated={freshDisclosure} {@attach captureDisclosure} />
+    {/if}
+    <Disclosure id="ssr-disc-name-absent" summary="Absent name" open={false} />
+    {#each Object.entries(disclosureNames) as [label, name] (label)}
+      <Disclosure id={`ssr-disc-name-${label}`} summary={label} {name} />
+    {/each}
+    <Button id="ssr-disclosure-write" type="button" onclick={() => { peerOpen = false; faqOpen = true; }}>Show first answer</Button>
+    <Button id="ssr-mount-disclosure" type="button" onclick={() => (freshDisclosure = !freshDisclosure)}>Toggle fresh disclosure</Button>
+    <Button id="ssr-remount-disclosure" type="button" onclick={() => (showDisclosureCollision = !showDisclosureCollision)}>Toggle marker fixture</Button>
+    {#if freshDisclosure}
+      <Disclosure id="ssr-fresh-disclosure" summary="Fresh and expanded" open {@attach captureDisclosure} />
+    {/if}
+    <output id="ssr-disc-model" hidden>{JSON.stringify([faqOpen, peerOpen])}</output>
+    <output id="ssr-disc-events" hidden>{JSON.stringify(disclosureEvents)}</output>
+  </section>
 </main>

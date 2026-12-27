@@ -137,6 +137,32 @@ try {
   assert.match(firstRender.body, /<output id="ssr-popover-attachments">0<\/output>/);
   assert.doesNotMatch(firstRender.body, /data-captured-popover/);
 
+  const detailsMarkup = (id) => {
+    const markup = [...firstRender.body.matchAll(/<details\b[^>]*>[\s\S]*?<\/details>/g)]
+      .map(([markup]) => markup).find((markup) => markup.split('>', 1)[0].includes('id="' + id + '"'));
+    assert.ok(markup, `SSR markup must contain details #${id}`);
+    return markup;
+  };
+  const disclosureNames = [
+    ['absent', null], ['undefined', null], ['null', null], ['empty', null], ['faq', 'faq'],
+    ['upper', 'FAQ'], ['padded', ' faq '], ['space', ' '], ['spaces', '  ']
+  ];
+  for (const [label, expectedName] of disclosureNames) {
+    const [tag] = detailsMarkup(`ssr-disc-name-${label}`).split('>', 1);
+    assert.equal(tag.match(/ name="([^"]*)"/)?.[1] ?? null, expectedName);
+    assert.doesNotMatch(tag, / open(?:[=\s]|$)/);
+  }
+  assert.match(detailsMarkup('ssr-faq').replace(/<!--[\s\S]*?-->/g, ''),
+    / name="faq"[^>]*>\s*<summary[^>]*>A &lt; B<\/summary>[\s\S]*?<p id="ssr-faq-text">First answer<\/p>\s*<span id="ssr-faq-extra">More information<\/span>/);
+  assert.match(detailsMarkup('ssr-peer'), / name="faq"[^>]*>\s*<summary[^>]*>[\s\S]*?<span aria-hidden="true">★<\/span> Second answer[\s\S]*?<\/summary>/);
+  assert.match(detailsMarkup('ssr-faq').split('>', 1)[0], / open(?:[=\s]|$)/);
+  assert.doesNotMatch(detailsMarkup('ssr-peer').split('>', 1)[0], / open(?:[=\s]|$)/);
+  assert.match(detailsMarkup('ssr-expanded').split('>', 1)[0], / open(?:[=\s]|$)/);
+  assert.match(detailsMarkup('ssr-faq'), / data-svelix-ssr=""/);
+  assert.match(detailsMarkup('ssr-disclosure-collision'), / data-svelix-ssr="user"/);
+  assert.match(detailsMarkup('ssr-disclosure-collision'), / data-svelix-ssr-x=""/);
+  assert.doesNotMatch(firstRender.body, /data-captured-disclosure/);
+
   const unnamedMatches = [
     ...firstRender.body.matchAll(/<input[^>]*id="ssr-unnamed-(?:light|dark)"[^>]*name="([^"]+)"/g)
   ];
@@ -177,7 +203,9 @@ try {
       helpText: document.getElementById('ssr-help-text'),
       helpHide: document.getElementById('ssr-help-hide'),
       panel: document.getElementById('ssr-panel'),
-      panelText: document.getElementById('ssr-panel-text')
+      panelText: document.getElementById('ssr-panel-text'),
+      disclosures: Object.fromEntries([...document.querySelectorAll('#ssr-disclosures details')]
+        .map((node) => [node.id, [node, ...node.children]]))
     };
   </script>
   <script type="module" src="./entry-client.js"></script>
@@ -681,6 +709,122 @@ try {
     console.log('SSR scenario passed: popover: early invocation');
   } catch (error) {
     error.message = `[popover: early invocation] ${error.message}`;
+    throw error;
+  }
+
+  try {
+    await navigateBeforeHydration('early-disclosure');
+    const disc = (id) => `document.getElementById(${JSON.stringify(id)})`;
+    const faq = disc('ssr-faq');
+    const peer = disc('ssr-peer');
+    const expanded = disc('ssr-expanded');
+    const collision = disc('ssr-disclosure-collision');
+    const model = `JSON.parse(${disc('ssr-disc-model')}.value)`;
+    const events = `JSON.parse(${disc('ssr-disc-events')}.value)`;
+    const clickSummary = async (node) => {
+      const { x, y } = await evaluate(`(() => {
+        const summary = ${node}.querySelector('summary');
+        summary.scrollIntoView({ block: 'center' });
+        const rect = summary.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      })()`);
+      for (const [type, buttons] of [['mousePressed', 1], ['mouseReleased', 0]]) {
+        await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+      }
+    };
+
+    const parsedNames = () => evaluate(`[${disclosureNames.map(([label]) => disc(`ssr-disc-name-${label}`)).join(', ')}]
+      .map((node) => [node.getAttribute('name'), node.hasAttribute('open'), node.open])`);
+    const expectedNames = disclosureNames.map(([, name]) => [name, false, false]);
+    assert.deepEqual(await parsedNames(), expectedNames);
+    assert.deepEqual(await evaluate(`[
+      ${faq}.open, ${peer}.open, ${expanded}.open, ${model},
+      ${faq}.firstElementChild.tagName, ${faq}.firstElementChild.textContent,
+      [...${faq}.children].slice(1).map((node) => node.id), ${peer}.children.length,
+      ${peer}.firstElementChild.firstElementChild.getAttribute('aria-hidden'),
+      ${faq}.getAttribute('data-svelix-ssr'), ${collision}.getAttribute('data-svelix-ssr'),
+      ${collision}.getAttribute('data-svelix-ssr-x'), document.activeElement.tagName
+    ]`), [true, false, true, [true, false], 'SUMMARY', 'A < B',
+      ['ssr-faq-text', 'ssr-faq-extra'], 1, 'true', '', 'user', '', 'BODY']);
+
+    const [nativeFirst, nativeSecond] = await evaluate(`(() => {
+      const first = document.createElement('details');
+      const second = document.createElement('details');
+      first.setAttribute('name', 'disc-probe');
+      second.setAttribute('name', 'disc-probe');
+      document.body.append(first, second);
+      try {
+        first.open = true;
+        second.open = true;
+        return [first.open, second.open];
+      } finally {
+        first.remove();
+        second.remove();
+      }
+    })()`);
+    assert.equal(nativeSecond, true, 'native probe opens the requested member');
+    const exclusive = !nativeFirst;
+    console.log(`SSR native details name grouping: ${exclusive ? 'supported' : 'unavailable (independent behavior)'}.`);
+
+    await evaluate(`window.__discEarlyToggles = [];
+      for (const node of [${faq}, ${peer}, ${expanded}]) {
+        node.addEventListener('toggle', (event) =>
+          window.__discEarlyToggles.push([node.id, event.newState, node.open]));
+      }`);
+    await clickSummary(expanded);
+    await clickSummary(peer);
+    await waitFor('early disclosure toggles', `window.__discEarlyToggles.some(([id, state, open]) =>
+      id === 'ssr-peer' && state === 'open' && open) && window.__discEarlyToggles.some(([id, state, open]) =>
+      id === 'ssr-expanded' && state === 'closed' && !open) &&
+      (${exclusive} ? window.__discEarlyToggles.some(([id, state, open]) => id === 'ssr-faq' && state === 'closed' && !open) : true)`);
+    assert.deepEqual(await evaluate(`[${faq}.open, ${peer}.open, ${expanded}.open, ${model},
+      document.activeElement === ${peer}.querySelector('summary')]`),
+    [!exclusive, true, false, [true, false], true]);
+    const earlyEvents = await evaluate('window.__discEarlyToggles');
+
+    await hydrateNow();
+    await waitFor('the hydrated disclosure bindings', `JSON.stringify(${model}) === '${JSON.stringify([!exclusive, true])}'`);
+    await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.equal(await evaluate(`Object.entries(window.__ssrSnapshot.disclosures).every(([id, [node, ...children]]) =>
+      document.getElementById(id) === node && node.children.length === children.length &&
+      children.every((child, index) => node.children[index] === child))`), true);
+    assert.deepEqual(await parsedNames(), expectedNames);
+    assert.deepEqual(await evaluate(`[
+      ${faq}.open, ${peer}.open, ${expanded}.open, document.activeElement === ${peer}.querySelector('summary'),
+      ${events}, window.__discEarlyToggles
+    ]`), [!exclusive, true, false, true, [], earlyEvents]);
+    assert.deepEqual(await evaluate(`[${faq}, ${peer}, ${expanded}, ${collision}].map((node) =>
+      JSON.parse(node.dataset.capturedDisclosure))`),
+    [[!exclusive, null, false], [true, null, false], [false, null, false], [false, 'user', false]]);
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('#ssr-disclosures details')]
+      .flatMap((node) => [...node.attributes].filter(({name}) => name.startsWith('data-svelix-ssr'))
+      .map(({name, value}) => [node.id, name, value]))`),
+    [['ssr-disclosure-collision', 'data-svelix-ssr', 'user']]);
+
+    await evaluate(`${disc('ssr-mount-disclosure')}.click()`);
+    const fresh = disc('ssr-fresh-disclosure');
+    assert.deepEqual(await evaluate(`[${expanded}.open, ${fresh}.open, JSON.parse(${fresh}.dataset.capturedDisclosure),
+      ${fresh}.hasAttribute('data-svelix-ssr'), ${collision}.getAttribute('data-svelix-ssr'),
+      ${collision}.hasAttribute('data-svelix-ssr-x')]`), [false, true, [true, null, false], false, 'user', false]);
+    await evaluate(`${disc('ssr-remount-disclosure')}.click()`);
+    assert.equal(await evaluate(`window.__ssrSnapshot.disclosures['ssr-disclosure-collision'][0].isConnected`), false);
+    await evaluate(`${disc('ssr-remount-disclosure')}.click()`);
+    assert.deepEqual(await evaluate(`[${collision} === window.__ssrSnapshot.disclosures['ssr-disclosure-collision'][0],
+      ${collision}.getAttribute('data-svelix-ssr'), ${collision}.hasAttribute('data-svelix-ssr-x'),
+      JSON.parse(${collision}.dataset.capturedDisclosure)]`), [false, 'user', false, [false, 'user', false]]);
+
+    await evaluate(`${disc('ssr-disclosure-write')}.click()`);
+    await waitFor('a parent write after hydration', `${faq}.open && !${peer}.open &&
+      ${events}.includes('ssr-peer:open:closed')`);
+    assert.deepEqual(await evaluate(model), [true, false]);
+    await clickSummary(peer);
+    await waitFor('a pointer toggle after hydration', `JSON.stringify(${model}) === '${JSON.stringify([!exclusive, true])}' &&
+      ${events}.includes('ssr-peer:closed:open')`);
+    assert.deepEqual(await evaluate(`[${faq}.open, ${peer}.open, document.activeElement === ${peer}.querySelector('summary')]`),
+      [!exclusive, true, true]);
+    console.log('SSR scenario passed: disclosure: early toggle');
+  } catch (error) {
+    error.message = `[disclosure: early toggle] ${error.message}`;
     throw error;
   }
 

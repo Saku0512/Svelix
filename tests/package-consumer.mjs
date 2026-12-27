@@ -53,6 +53,8 @@ const EXPECTED_PACKAGE_FILES = [
   'dist/Checkbox.svelte.d.ts',
   'dist/Dialog.svelte',
   'dist/Dialog.svelte.d.ts',
+  'dist/Disclosure.svelte',
+  'dist/Disclosure.svelte.d.ts',
   'dist/Input.svelte',
   'dist/Input.svelte.d.ts',
   'dist/Label.svelte',
@@ -135,8 +137,8 @@ try {
   assertPackedMarkdownLinksResolve(installedPackageRoot, 'CHANGELOG.md');
   writeFileSync(join(fixture, 'consumer.ts'), `import type { ComponentProps, Snippet } from 'svelte';
 import { createAttachmentKey, type Attachment } from 'svelte/attachments';
-import type { HTMLAttributes, HTMLDialogAttributes } from 'svelte/elements';
-import { Button, Checkbox, Dialog, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+import type { HTMLAttributes, HTMLDetailsAttributes, HTMLDialogAttributes } from 'svelte/elements';
+import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
 
 const button: ComponentProps<typeof Button> = {
   variant: 'outline',
@@ -240,6 +242,47 @@ const invalidPopoverBinding: ComponentProps<typeof Popover> = { 'bind:open': tru
 const invalidPopoverEventTarget: ComponentProps<typeof Popover> = { ontoggle: (event: ToggleEvent & { currentTarget: HTMLInputElement }) => {} };
 // @ts-expect-error forwarded attachments receive the div
 const invalidPopoverAttachment: ComponentProps<typeof Popover> = { [createAttachmentKey()]: captureInput };
+
+declare const disclosureSummary: Snippet;
+declare const summaryWithArgument: Snippet<[string]>;
+const captureDisclosure: Attachment<HTMLDetailsElement> = (node) => {
+  node.dataset.fixture = String(node.open);
+  return () => { delete node.dataset.fixture; };
+};
+const onDisclosureToggle: NonNullable<HTMLDetailsAttributes['ontoggle']> = (event) => {
+  const native: ToggleEvent = event;
+  const details: HTMLDetailsElement = event.currentTarget;
+  void [native.oldState, native.newState, details.open];
+};
+const disclosures: ComponentProps<typeof Disclosure>[] = [
+  { summary: 'Answer', open: undefined, name: null },
+  { summary: disclosureSummary, name: ' ', open: false, children: helpText, id: 'answer',
+    class: 'answer', style: '--custom: 1', 'aria-describedby': 'description',
+    [createAttachmentKey()]: captureDisclosure, ontoggle: onDisclosureToggle }
+];
+// @ts-expect-error summary is required
+const missingSummary: ComponentProps<typeof Disclosure> = {};
+// @ts-expect-error numeric summaries are unsupported
+const numericSummary: ComponentProps<typeof Disclosure> = { summary: 1 };
+// @ts-expect-error the summary snippet receives no arguments
+const invalidSummarySnippet: ComponentProps<typeof Disclosure> = { summary: summaryWithArgument };
+// @ts-expect-error open is a boolean when supplied
+const nullDisclosureOpen: ComponentProps<typeof Disclosure> = { summary: 'Answer', open: null };
+// @ts-expect-error open does not accept strings
+const stringDisclosureOpen: ComponentProps<typeof Disclosure> = { summary: 'Answer', open: 'true' };
+// @ts-expect-error details does not have disabled behavior
+const disabledDisclosure: ComponentProps<typeof Disclosure> = { summary: 'Answer', disabled: true };
+// @ts-expect-error open is the only state prop
+const defaultDisclosureOpen: ComponentProps<typeof Disclosure> = { summary: 'Answer', defaultOpen: true };
+// @ts-expect-error name cannot be bound
+const invalidDisclosureBinding: ComponentProps<typeof Disclosure> = { summary: 'Answer', 'bind:name': 'faq' };
+// @ts-expect-error legacy event directive keys are excluded
+const invalidDisclosureLegacyEvent: ComponentProps<typeof Disclosure> = { summary: 'Answer', 'on:toggle': onDisclosureToggle };
+// @ts-expect-error toggle callbacks receive details
+const invalidDisclosureTarget: ComponentProps<typeof Disclosure> = { summary: 'Answer', ontoggle: (event: ToggleEvent & { currentTarget: HTMLInputElement }) => {} };
+// @ts-expect-error attachments receive details
+const invalidDisclosureAttachment: ComponentProps<typeof Disclosure> = { summary: 'Answer', [createAttachmentKey()]: captureInput };
+
 const input: ComponentProps<typeof Input> = {
   type: 'email',
   autocomplete: 'email',
@@ -370,6 +413,18 @@ void [
   invalidPopoverBinding,
   invalidPopoverEventTarget,
   invalidPopoverAttachment,
+  disclosures,
+  missingSummary,
+  numericSummary,
+  invalidSummarySnippet,
+  nullDisclosureOpen,
+  stringDisclosureOpen,
+  disabledDisclosure,
+  defaultDisclosureOpen,
+  invalidDisclosureBinding,
+  invalidDisclosureLegacyEvent,
+  invalidDisclosureTarget,
+  invalidDisclosureAttachment,
   input,
   checkbox,
   radio,
@@ -409,7 +464,7 @@ void [
   const docs = readFileSync(join(root, 'docs/components.md'), 'utf8')
     .replaceAll('\r\n', '\n')
     .split(/^## /m);
-  const documentedComponents = [['Dialog', 2], ['Popover', 2]];
+  const documentedComponents = [['Dialog', 2], ['Popover', 2], ['Disclosure', 2]];
   const exampleNames = [];
   for (const [name, count] of documentedComponents) {
     const section = docs.find((section) => section.startsWith(name + '\n'));
@@ -427,7 +482,7 @@ void [
   writeFileSync(join(fixture, 'index.html'), '<div id="app"></div><script type="module" src="/main.js"></script>');
   writeFileSync(join(fixture, 'main.js'), "import '@saku0512/svlix';\nimport '@saku0512/svlix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
   writeFileSync(join(fixture, 'App.svelte'), `<script lang="ts">
-  import { Button, Checkbox, Dialog, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
   import type { Attachment } from 'svelte/attachments';
 ${exampleImports}
   const captureDialog: Attachment<HTMLDialogElement> = (node) => {
@@ -438,12 +493,17 @@ ${exampleImports}
     node.dataset.fixture = 'attached';
     return () => { delete node.dataset.fixture; };
   };
+  const captureDisclosure: Attachment<HTMLDetailsElement> = (node) => {
+    node.dataset.fixture = String(node.open);
+    return () => { delete node.dataset.fixture; };
+  };
   let email = $state('');
   let size = $state('m');
   let toppings = $state<string[]>([]);
   let terms = $state(false);
   let mixed = $state(true);
   let plan = $state<string | null>(null);
+  let expanded = $state(false);
 </script>
 
 <form id="account-form">
@@ -497,6 +557,13 @@ ${exampleImports}
   ontoggle={(event) => { event.currentTarget.dataset.previous = event.oldState; }}
   {@attach capturePopover}
 >Account summary</Popover>
+<Disclosure summary="Billing answers" name="faq" bind:open={expanded}
+  ontoggle={(event) => { event.currentTarget.dataset.open = String(event.currentTarget.open); }}
+  {@attach captureDisclosure}
+>Find your invoices in account settings.</Disclosure>
+<Disclosure name="faq">
+  {#snippet summary()}Payment answers{/snippet}
+</Disclosure>
 ${exampleMarkup}
 `);
   execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', fixture], { stdio: 'inherit' });
@@ -525,6 +592,16 @@ ${exampleMarkup}
 <Popover bind:open={flag} /> <!-- expected-error -->
 `,
     messages: [/'open' does not exist in type/, /non-bindable inside the component/]
+  }, {
+    name: 'InvalidDisclosure.svelte',
+    source: `<script lang="ts">
+  import { Disclosure } from '@saku0512/svlix';
+  let group = $state('faq');
+</script>
+
+<Disclosure summary="Invalid name binding" bind:name={group} /> <!-- expected-error -->
+`,
+    messages: [/non-bindable inside the component/]
   }];
   for (const { name, source, messages } of negativeFixtures) {
     const line = source.split('\n').findIndex((text) => text.includes('<!-- expected-error -->')) + 1;

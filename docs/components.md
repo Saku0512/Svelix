@@ -496,3 +496,76 @@ Use `ComponentProps<typeof Popover>` to refer to the props in TypeScript.
   {@render summary()}
 {/if}
 ```
+
+## Disclosure
+
+`Disclosure` renders one native `<details>` with a visible `<summary>` first and the body directly after it. Each disclosure works independently by default.
+
+### API
+
+Use `ComponentProps<typeof Disclosure>` to refer to the props in TypeScript.
+
+| Prop | Type | Default | Ownership |
+| --- | --- | --- | --- |
+| `summary` | `string \| Snippet` | required | The application supplies a meaningful visible name as text or a zero-argument snippet. Svelte escapes strings as text. |
+| `children` | `Snippet` | omitted | Svelte renders the body once, including while collapsed. Supply ordinary flow content. |
+| `open` / `bind:open` | `boolean` | omitted, starts closed | A supplied boolean sets the initial state and later changed values. Native activation can change the live state. `bind:open` also updates the parent after native delivery. Initialize the binding to a defined boolean. |
+| `name` | `string \| null` | omitted | The application opts into native exclusivity with an exact, shared name. |
+| `ontoggle` | `(event: ToggleEvent & { currentTarget: HTMLDetailsElement }) => void` | omitted | The browser delivers the original noncancelable event. Read `event.currentTarget.open` for live state and `oldState` and `newState` for the queued transition. |
+| Other native attributes | `HTMLDetailsAttributes` | native defaults | Svelte forwards attributes and callbacks to the details element. |
+| `{@attach capture}` | `Attachment<HTMLDetailsElement>` | omitted | Svelte gives the application the native node for observation and cleanup. |
+
+### Behavior and limits
+
+- Tab reaches the summary. Enter, Space and pointer activation toggle it. Tab and Shift+Tab include visible body controls. Use concise summary text and hide decorative icons with `aria-hidden="true"`. Keep competing links and controls in the body. Move focus to an appropriate visible summary before application code collapses a focused descendant.
+- A constant `open` prop allows native edits. Returning a one-way prop to `undefined` preserves the live state. With `bind:open`, read the synchronized parent value after native event delivery and the Svelte update. The browser may coalesce rapid changes into one `toggle`.
+- Absent, `undefined`, `null` and empty names omit the attribute. All other strings are used verbatim, including surrounding spaces and whitespace-only names. Equal names in the same tree can group Svelix and plain `<details>` together. Distinct names stay independent. A reader can close the last open section.
+- Use independent sections when readers need to compare answers side by side. For an exclusive group, use a visible heading and a name unique to that group. Supply at most one initially open member and avoid nesting members with the same name or issuing competing writes.
+- The browser keeps collapsed controls mounted, with their values, validation, submission and native reset behavior intact. The group name contributes no form data. Reset leaves `open` as it was. Make invalid controls discoverable and open their section when they need focus.
+- The native marker, theme tokens and visible keyboard focus apply by default. Use a class and a selector such as `.faq[open] > summary` to customize expanded spacing. Render static text when interaction is unavailable. Details has no disabled mode.
+- Server rendering emits `open` only for true. Hydration preserves the live state and updates defined bindings, including after an early native toggle. Use ordinary Svelte 5 compilation with the shared stylesheet.
+- Chromium 156.0.8078.79 was verified for summary activation and exact native name grouping. Where grouping is unavailable, the sections can open independently. Show essential content inline if native details and summary interaction is unavailable. Screen-reader announcements, zoom and operating system contrast settings require manual checks.
+
+### Examples
+
+#### Independent answers
+
+```svelte
+<script lang="ts">
+  import { Disclosure } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+
+<h2>Compare delivery options</h2>
+<Disclosure summary="Standard delivery" open>
+  <p>Arrives in three to five business days.</p>
+</Disclosure>
+<Disclosure summary="Express delivery">
+  <p>Arrives on the next business day.</p>
+</Disclosure>
+```
+
+#### Exclusive answers
+
+```svelte
+<script lang="ts">
+  import { Disclosure } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+
+  const id = $props.id();
+  const group = id + '-billing';
+  let invoiceOpen = $state(true);
+  let paymentOpen = $state(false);
+</script>
+
+<h2>Billing questions</h2>
+<Disclosure summary="Where are my invoices?" name={group} bind:open={invoiceOpen}>
+  <p>Open Billing in account settings to download invoices.</p>
+</Disclosure>
+<Disclosure name={group} bind:open={paymentOpen}>
+  {#snippet summary()}<span aria-hidden="true">★</span> How can I update payment details?{/snippet}
+  <p>Choose Payment methods in account settings.</p>
+</Disclosure>
+
+<p>Invoice answer is {invoiceOpen ? 'expanded' : 'collapsed'}.</p>
+```
