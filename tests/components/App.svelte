@@ -6,6 +6,7 @@
     Dialog,
     Input,
     Label,
+    Popover,
     Radio,
     RadioGroup,
     Separator
@@ -153,6 +154,66 @@
   function onDialogBeforeToggle(event: ToggleEvent & { currentTarget: HTMLDialogElement }) {
     if (cancelDialogOpening && event.newState === 'open') event.preventDefault();
     recordDialogEvent('callback', event);
+  }
+
+  let popoverMode = $state<'auto' | 'manual' | undefined>();
+  let mountPopover = $state(true);
+  let inlineHelp = $state(typeof HTMLElement === 'undefined' || !('showPopover' in HTMLElement.prototype));
+  let popoverNode = $state.raw<HTMLDivElement>();
+  let popoverCleanups = $state(0);
+  let popoverSubmissions = $state<Record<string, FormDataEntryValue>[]>([]);
+  let popoverResets = $state(0);
+  let popoverInvalid = $state(0);
+  let vetoPopover = $state(false);
+  let popoverEvents = $state<{
+    listener: string;
+    identity: number;
+    type: string;
+    target: string;
+    currentTarget: string;
+    cancelable: boolean;
+    canceled: boolean;
+    open: boolean;
+    oldState: string;
+    newState: string;
+    source: string | null;
+  }[]>([]);
+  let popoverSurfaceEvents = $state<string[]>([]);
+  const popoverEventIds = new WeakMap<Event, number>();
+  let popoverEventId = 0;
+
+  function recordPopoverEvent(listener: string, node: HTMLDivElement, event: ToggleEvent) {
+    let identity = popoverEventIds.get(event);
+    if (identity === undefined) popoverEventIds.set(event, (identity = ++popoverEventId));
+    popoverEvents.push({
+      listener, identity, type: event.type,
+      target: event.target instanceof HTMLElement ? event.target.id : '',
+      currentTarget: node.id,
+      cancelable: event.cancelable,
+      canceled: event.defaultPrevented,
+      open: node.matches(':popover-open'),
+      oldState: event.oldState,
+      newState: event.newState,
+      source: event.source instanceof HTMLElement ? event.source.id : null
+    });
+  }
+
+  const capturePopover: Attachment<HTMLDivElement> = (node) => {
+    popoverNode = node;
+    const observe = (event: Event) => recordPopoverEvent('native', node, event as ToggleEvent);
+    node.addEventListener('beforetoggle', observe, true);
+    node.addEventListener('toggle', observe, true);
+    return () => {
+      node.removeEventListener('beforetoggle', observe, true);
+      node.removeEventListener('toggle', observe, true);
+      popoverNode = undefined;
+      popoverCleanups += 1;
+    };
+  };
+
+  function beforePopoverToggle(event: ToggleEvent & { currentTarget: HTMLDivElement }) {
+    if (vetoPopover) event.preventDefault();
+    recordPopoverEvent('callback', event.currentTarget, event);
   }
 </script>
 
@@ -902,7 +963,115 @@
   </Dialog>
 </section>
 
+<section id="pop-fixture">
+  <button id="pop-away" type="button">Outside</button>
+  <form id="pop-form" onsubmit={(event) => {
+    event.preventDefault();
+    popoverSubmissions.push(Object.fromEntries(new FormData(event.currentTarget, event.submitter)));
+  }} onreset={() => (popoverResets += 1)}>
+    <Button id="pop-trigger" type="button" name="invoker" value="help" popovertarget="pop-help">Help</Button>
+    {#if mountPopover}
+      <Popover
+        id="pop-help"
+        class="popover-fixture"
+        style="--fixture-popover: forwarded"
+        data-popover-kind="help"
+        aria-describedby="pop-help-description"
+        popover={popoverMode}
+        onbeforetoggle={beforePopoverToggle}
+        ontoggle={(event) => recordPopoverEvent('callback', event.currentTarget, event)}
+        {@attach capturePopover}
+      >
+        <p id="pop-help-description">Enter a topic to see relevant help.</p>
+        <label for="pop-topic">Topic</label>
+        <input id="pop-topic" name="topic" value="Billing" required oninvalid={(event) => {
+          event.preventDefault();
+          popoverInvalid += 1;
+        }} />
+        <button id="pop-nested-trigger" type="button" popovertarget="pop-nested">More help</button>
+        <Popover id="pop-nested" popover="auto"><p>Nested help</p></Popover>
+      </Popover>
+    {/if}
+    <button id="pop-form-submit" type="submit" name="submitter" value="save">Save topic</button>
+    <button id="pop-form-reset" type="reset">Reset topic</button>
+  </form>
+  <button id="pop-native-toggle" type="button" popovertarget="pop-help">Toggle help</button>
+  <Button id="pop-show" type="button" popovertarget="pop-help" popovertargetaction="show">Show help</Button>
+  <button id="pop-hide" type="button" popovertarget="pop-help" popovertargetaction="hide">Hide help</button>
+  <Button id="pop-disabled" type="button" popovertarget="pop-help" disabled>Disabled help</Button>
+  <button id="pop-missing" type="button" popovertarget="pop-missing-target">Missing help</button>
+  <Button id="pop-sibling-trigger" type="button" popovertarget="pop-sibling">Sibling help</Button>
+  <Popover id="pop-sibling" popover="auto">
+    <Button id="pop-autofocus" type="button" autofocus>Sibling action</Button>
+  </Popover>
+  <Button id="pop-panel-trigger" type="button" popovertarget="pop-panel" popovertargetaction="show">Show panel</Button>
+  <Popover id="pop-panel" popover="manual">
+    <p>Panel contents</p>
+    <Button id="pop-panel-hide" type="button" popovertarget="pop-panel" popovertargetaction="hide">Hide panel</Button>
+  </Popover>
+  <Popover id="pop-second" popover="manual"><p>Second panel</p></Popover>
+  <button id="pop-peer-trigger" type="button" popovertarget="pop-peer">Native help</button>
+  <div id="pop-peer" popover={popoverMode ?? 'auto'} aria-describedby="pop-peer-description">
+    <p id="pop-peer-description">Native peer</p>
+    <label for="pop-peer-topic">Native topic</label>
+    <input id="pop-peer-topic" />
+  </div>
+  <button id="pop-native-panel-trigger" type="button" popovertarget="pop-native-panel" popovertargetaction="show">Show native panel</button>
+  <div id="pop-native-panel" popover="manual">
+    <button id="pop-native-panel-hide" type="button" popovertarget="pop-native-panel" popovertargetaction="hide">Hide native panel</button>
+  </div>
+
+  <button id="pop-mode" type="button" onclick={() => {
+    popoverMode = popoverMode === 'manual' ? 'auto' : 'manual';
+  }}>Switch popover mode</button>
+  <button id="pop-remount" type="button" onclick={() => (mountPopover = !mountPopover)}>Toggle popover mount</button>
+  <button id="pop-veto" type="button" onclick={() => (vetoPopover = !vetoPopover)}>Toggle event veto</button>
+  <button id="pop-clear-events" type="button" onclick={() => (popoverEvents = [])}>Clear popover events</button>
+  <button id="pop-fallback-control" type="button" onclick={() => (inlineHelp = true)}>Show inline help alternative</button>
+  {#if inlineHelp}
+    <p id="pop-inline-help">Visit account settings for billing help.</p>
+  {:else}
+    <button id="pop-fallback-trigger" type="button" popovertarget="pop-enhanced-help">Billing help</button>
+    <Popover id="pop-enhanced-help">Visit account settings for billing help.</Popover>
+  {/if}
+  <output id="pop-state" hidden>{JSON.stringify({
+    attached: popoverNode?.id ?? 'undefined', cleanups: popoverCleanups,
+    submissions: popoverSubmissions, resets: popoverResets, invalid: popoverInvalid,
+    events: popoverEvents, surface: popoverSurfaceEvents
+  })}</output>
+</section>
+
+<section id="pop-styles" style="font-family: monospace; font-size: 19px">
+  <Popover id="pop-light" popover="manual" />
+  <section data-svelix-theme="dark">
+    <Popover id="pop-dark" popover="manual" />
+    <section data-svelix-theme="light">
+      <Popover id="pop-nested-light" popover="manual" />
+    </section>
+    <Popover id="pop-token" popover="manual" style="--svelix-background: rgb(124 58 237)" />
+    <Popover id="pop-class" class="help" popover="manual" />
+    <div id="pop-host" popover="manual"></div>
+  </section>
+  <button id="pop-focus-trigger" type="button" popovertarget="pop-focus">Focus surface</button>
+  <Popover
+    id="pop-focus" tabindex={0}
+    onfocus={(event) => popoverSurfaceEvents.push(`focus:${event.currentTarget.id}`)}
+    onkeydown={(event) => popoverSurfaceEvents.push(`${event.key}:${event.currentTarget.id}`)}
+  >Keyboard-focusable help</Popover>
+  <Popover id="pop-overflow" popover="manual">
+    <p style="inline-size: 100rem; block-size: 100rem">Large content</p>
+  </Popover>
+  <div id="pop-style-peer" popover="manual"></div>
+  <div id="pop-anonymous"><Popover /></div>
+</section>
+
 <style>
+  :global(.help:popover-open) {
+    background-color: rgb(4 120 87);
+    inset: 2rem auto auto 1rem;
+    margin: 0;
+  }
+
   :global(.consumer-dialog) {
     background-color: rgb(4 120 87);
   }

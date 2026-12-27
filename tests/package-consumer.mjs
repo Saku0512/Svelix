@@ -57,6 +57,8 @@ const EXPECTED_PACKAGE_FILES = [
   'dist/Input.svelte.d.ts',
   'dist/Label.svelte',
   'dist/Label.svelte.d.ts',
+  'dist/Popover.svelte',
+  'dist/Popover.svelte.d.ts',
   'dist/Radio.svelte',
   'dist/Radio.svelte.d.ts',
   'dist/RadioGroup.svelte',
@@ -133,8 +135,8 @@ try {
   assertPackedMarkdownLinksResolve(installedPackageRoot, 'CHANGELOG.md');
   writeFileSync(join(fixture, 'consumer.ts'), `import type { ComponentProps, Snippet } from 'svelte';
 import { createAttachmentKey, type Attachment } from 'svelte/attachments';
-import type { HTMLDialogAttributes } from 'svelte/elements';
-import { Button, Checkbox, Dialog, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+import type { HTMLAttributes, HTMLDialogAttributes } from 'svelte/elements';
+import { Button, Checkbox, Dialog, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
 
 const button: ComponentProps<typeof Button> = {
   variant: 'outline',
@@ -199,6 +201,45 @@ const invalidDialogEventTarget: ComponentProps<typeof Dialog> = { onclose: (even
 const captureInput: Attachment<HTMLInputElement> = (node) => { node.select(); };
 // @ts-expect-error forwarded attachments receive a native dialog
 const invalidDialogAttachment: ComponentProps<typeof Dialog> = { [createAttachmentKey()]: captureInput };
+
+declare const helpText: Snippet;
+const capturePopover: Attachment<HTMLDivElement> = (node) => {
+  node.showPopover();
+  return () => { delete node.dataset.fixture; };
+};
+const onPopoverToggle: NonNullable<HTMLAttributes<HTMLDivElement>['onbeforetoggle']> = (event) => {
+  const native: ToggleEvent = event;
+  const div: HTMLDivElement = event.currentTarget;
+  void [native.oldState, native.newState, native.source, div];
+};
+const popover: ComponentProps<typeof Popover>[] = [
+  {}, { popover: undefined }, { popover: 'manual', tabindex: 0 },
+  { popover: 'auto', id: 'help', class: 'help', style: '--custom: 1', children: helpText,
+    'aria-describedby': 'description', [createAttachmentKey()]: capturePopover,
+    onbeforetoggle: onPopoverToggle, ontoggle: onPopoverToggle,
+    onfocus: (event: FocusEvent & { currentTarget: HTMLDivElement }) => event.currentTarget.focus(),
+    onkeydown: (event: KeyboardEvent & { currentTarget: HTMLDivElement }) => event.currentTarget.matches(':popover-open') }
+];
+// @ts-expect-error the supported mode must be explicit
+const invalidEmptyPopover: ComponentProps<typeof Popover> = { popover: '' };
+// @ts-expect-error null is outside the supported modes
+const invalidNullPopover: ComponentProps<typeof Popover> = { popover: null };
+// @ts-expect-error boolean modes are excluded
+const invalidBooleanPopover: ComponentProps<typeof Popover> = { popover: true };
+// @ts-expect-error hint is outside the supported modes
+const invalidHintPopover: ComponentProps<typeof Popover> = { popover: 'hint' };
+// @ts-expect-error visibility belongs to the browser
+const invalidOpenPopover: ComponentProps<typeof Popover> = { open: true };
+// @ts-expect-error use an attachment to obtain the element
+const invalidPopoverRef: ComponentProps<typeof Popover> = { ref: () => {} };
+// @ts-expect-error legacy event directive keys are excluded
+const invalidPopoverLegacyEvent: ComponentProps<typeof Popover> = { 'on:toggle': onPopoverToggle };
+// @ts-expect-error native visibility cannot be bound through the component
+const invalidPopoverBinding: ComponentProps<typeof Popover> = { 'bind:open': true };
+// @ts-expect-error forwarded callbacks receive the div
+const invalidPopoverEventTarget: ComponentProps<typeof Popover> = { ontoggle: (event: ToggleEvent & { currentTarget: HTMLInputElement }) => {} };
+// @ts-expect-error forwarded attachments receive the div
+const invalidPopoverAttachment: ComponentProps<typeof Popover> = { [createAttachmentKey()]: captureInput };
 const input: ComponentProps<typeof Input> = {
   type: 'email',
   autocomplete: 'email',
@@ -318,6 +359,17 @@ void [
   invalidDialogBinding,
   invalidDialogEventTarget,
   invalidDialogAttachment,
+  popover,
+  invalidEmptyPopover,
+  invalidNullPopover,
+  invalidBooleanPopover,
+  invalidHintPopover,
+  invalidOpenPopover,
+  invalidPopoverRef,
+  invalidPopoverLegacyEvent,
+  invalidPopoverBinding,
+  invalidPopoverEventTarget,
+  invalidPopoverAttachment,
   input,
   checkbox,
   radio,
@@ -357,7 +409,7 @@ void [
   const docs = readFileSync(join(root, 'docs/components.md'), 'utf8')
     .replaceAll('\r\n', '\n')
     .split(/^## /m);
-  const documentedComponents = [['Dialog', 2]];
+  const documentedComponents = [['Dialog', 2], ['Popover', 2]];
   const exampleNames = [];
   for (const [name, count] of documentedComponents) {
     const section = docs.find((section) => section.startsWith(name + '\n'));
@@ -375,10 +427,14 @@ void [
   writeFileSync(join(fixture, 'index.html'), '<div id="app"></div><script type="module" src="/main.js"></script>');
   writeFileSync(join(fixture, 'main.js'), "import '@saku0512/svlix';\nimport '@saku0512/svlix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
   writeFileSync(join(fixture, 'App.svelte'), `<script lang="ts">
-  import { Button, Checkbox, Dialog, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
   import type { Attachment } from 'svelte/attachments';
 ${exampleImports}
   const captureDialog: Attachment<HTMLDialogElement> = (node) => {
+    node.dataset.fixture = 'attached';
+    return () => { delete node.dataset.fixture; };
+  };
+  const capturePopover: Attachment<HTMLDivElement> = (node) => {
     node.dataset.fixture = 'attached';
     return () => { delete node.dataset.fixture; };
   };
@@ -429,6 +485,18 @@ ${exampleImports}
   ontoggle={(event) => { event.currentTarget.dataset.previous = event.oldState; }}
   {@attach captureDialog}
 >Confirmation</Dialog>
+<Popover id="menu" popover="auto" onbeforetoggle={(event) => { event.currentTarget.dataset.next = event.newState; }}>
+  Contextual help
+</Popover>
+<Popover
+  id="panel"
+  popover="manual"
+  tabindex={0}
+  onfocus={(event) => { event.currentTarget.dataset.focused = 'true'; }}
+  onkeydown={(event) => { event.currentTarget.dataset.key = event.key; }}
+  ontoggle={(event) => { event.currentTarget.dataset.previous = event.oldState; }}
+  {@attach capturePopover}
+>Account summary</Popover>
 ${exampleMarkup}
 `);
   execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', fixture], { stdio: 'inherit' });
@@ -446,9 +514,19 @@ ${exampleMarkup}
 
 <Dialog aria-label="Invalid binding" bind:open={flag} /> <!-- expected-error -->
 `,
-    message: /Cannot bind to non-bindable property|bindable|Property 'open' does not exist/
+    messages: [/Cannot bind to non-bindable property|bindable|Property 'open' does not exist/]
+  }, {
+    name: 'InvalidPopover.svelte',
+    source: `<script lang="ts">
+  import { Popover } from '@saku0512/svlix';
+  let flag = $state(false);
+</script>
+
+<Popover bind:open={flag} /> <!-- expected-error -->
+`,
+    messages: [/'open' does not exist in type/, /non-bindable inside the component/]
   }];
-  for (const { name, source, message } of negativeFixtures) {
+  for (const { name, source, messages } of negativeFixtures) {
     const line = source.split('\n').findIndex((text) => text.includes('<!-- expected-error -->')) + 1;
     const file = join(fixture, name);
     writeFileSync(file, source);
@@ -458,9 +536,9 @@ ${exampleMarkup}
       const output = result.stdout + result.stderr;
       const diagnostics = output.split('\n').filter((text) => /\b(?:ERROR|WARNING) "/.test(text));
       assert.equal(result.status, 1, output);
-      assert.equal(diagnostics.length, 1, output);
-      assert.ok(diagnostics[0].includes(`ERROR "${name}" ${line}:`), output);
-      assert.match(diagnostics[0], message, output);
+      assert.equal(diagnostics.length, messages.length, output);
+      assert.ok(diagnostics.every((diagnostic) => diagnostic.includes(`ERROR "${name}" ${line}:`)), output);
+      for (const message of messages) assert.ok(diagnostics.some((diagnostic) => message.test(diagnostic)), output);
       console.log(`Rejected invalid binding at ${name}:${line}.`);
     } finally {
       rmSync(file, { force: true });

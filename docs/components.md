@@ -371,3 +371,128 @@ Use `ComponentProps<typeof Dialog>` to refer to the props in TypeScript.
   <Button type="button" onclick={() => inspector?.close()}>Close inspector</Button>
 </Dialog>
 ```
+
+## Popover
+
+`Popover` renders one native `<div popover>` in place and styles it with the inherited Svelix theme. The browser places the open surface in the top layer and keeps the rest of the page interactive. Use a modal [Dialog](#dialog) when the page must wait for the user's response.
+
+### API
+
+Use `ComponentProps<typeof Popover>` to refer to the props in TypeScript.
+
+| Prop | Type | Default | Ownership |
+| --- | --- | --- | --- |
+| `popover` | `'auto' \| 'manual'` | `'auto'` | The browser applies the selected mode. Changing modes updates the same div and follows the browser's visibility rules. |
+| `children` | `Snippet` | omitted | Svelte renders the snippet directly inside the div. The content stays mounted while hidden. |
+| `onbeforetoggle`, `ontoggle` | `(event: ToggleEvent & { currentTarget: HTMLDivElement }) => void` | omitted | The browser delivers the original events. |
+| Other native attributes | `HTMLAttributes<HTMLDivElement>` | native defaults | The application supplies IDs, classes, styles, semantics and native callbacks as needed. |
+| `{@attach capture}` | `Attachment<HTMLDivElement>` | omitted | Svelte passes the native element to the application for observation, method calls and cleanup. |
+
+### Behavior and limits
+
+- Give the target a stable, unique ID and use a visibly named native button or Svelix `Button` in the same tree. Set `type="button"` and `popovertarget` to that ID. The default action toggles the target. Use `popovertargetaction="show"` or `"hide"` to request a specific state.
+- Auto popovers dismiss on outside interaction or Escape. Opening an unrelated auto popover closes the previous one. Related nested auto popovers can stay open together. Manual popovers can coexist with each other and with an auto popover and need a reachable hide or toggle control.
+- Use `showPopover()`, `hidePopover()` and `togglePopover()` on a connected element. Read live visibility with `matches(':popover-open')`. The browser supplies method errors. Use methods when declarative invokers are unavailable and arrange focus and accessible relationships as needed.
+- Opening `beforetoggle` is synchronous. Call `preventDefault()` to veto it. The browser always completes a closing transition once it delivers `beforetoggle`. The queued, noncancelable `toggle` may combine rapid changes. Both events report `oldState` and `newState`, and browsers that expose `source` can identify an invoker.
+- Enter and Space activate a focused button. Opening usually leaves focus on the invoker. A suitable `autofocus` target can receive it. Tab and Shift+Tab follow the browser's sequential navigation. The browser restores focus when applicable and respects focus that has moved outside. Choose a destination after hiding a manual panel or when its invoker has been removed.
+- The generic div needs no automatic name. Give controls and meaningful sections their own labels. If you assign a role that requires a name or specific keyboard behavior, implement that behavior in the application. Native invoker relationships can vary by platform.
+- Children retain form ownership, values, validation and reset behavior while hidden. The surface has no form value. Open it before reporting an invalid control that needs focus.
+- The surface uses the existing theme, inherits the surrounding font and scrolls when content exceeds the viewport. Browser placement is the default. Use a selector such as `.help:popover-open` to position one instance.
+- Server rendering emits the mode, supplied ID and content in place. Supporting browsers start hidden. Hydration preserves a native opening and focus established before it runs. Callbacks and attachments become active during hydration.
+- Chromium 156.0.8078.79 was verified for auto and manual modes, declarative invocation, both events and the event `source`. Check methods, invokers and event features separately in target browsers. Where the Popover API is unavailable, the div may render inline. Provide inline help without an inactive invoker. Screen-reader announcements, zoom and operating system contrast settings require manual checks.
+- Use the standard Svelte 5 compiler. The application owns the content and decides when to open and hide it.
+
+### Examples
+
+#### Auto help
+
+```svelte
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
+  import { Button, Popover } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+
+  const helpId = $props.id();
+  let supported = $state(false);
+  let help: HTMLDivElement | undefined;
+
+  onMount(() => {
+    supported = typeof HTMLElement.prototype.showPopover === 'function' &&
+      CSS.supports('selector(:popover-open)');
+  });
+
+  const capture: Attachment<HTMLDivElement> = (node) => {
+    help = node;
+    return () => { help = undefined; };
+  };
+</script>
+
+{#snippet helpText()}
+  <p>Find your invoices under Billing in account settings.</p>
+{/snippet}
+
+{#if supported}
+  <Button
+    type="button"
+    popovertarget={helpId}
+    onclick={(event) => {
+      if (!('popoverTargetElement' in event.currentTarget)) help?.togglePopover();
+    }}
+  >Billing help</Button>
+  <Popover id={helpId} class="help" {@attach capture}>
+    {@render helpText()}
+  </Popover>
+{:else}
+  {@render helpText()}
+{/if}
+
+<style>
+  :global(.help:popover-open) {
+    inset: 2rem 1rem auto auto;
+    margin: 0;
+  }
+</style>
+```
+
+#### Manual panel
+
+```svelte
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
+  import { Button, Popover } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+
+  const openerId = $props.id();
+  let supported = $state(false);
+  let panel: HTMLDivElement | undefined;
+
+  onMount(() => {
+    supported = typeof HTMLElement.prototype.showPopover === 'function';
+  });
+
+  const capture: Attachment<HTMLDivElement> = (node) => {
+    panel = node;
+    return () => { panel = undefined; };
+  };
+</script>
+
+{#snippet summary()}
+  <h2>Account summary</h2>
+  <p>Your next bill is due on July 1.</p>
+{/snippet}
+
+{#if supported}
+  <Button id={openerId} type="button" onclick={() => panel?.showPopover()}>Open account summary</Button>
+  <Popover popover="manual" {@attach capture}>
+    {@render summary()}
+    <Button type="button" onclick={() => {
+      panel?.hidePopover();
+      document.getElementById(openerId)?.focus();
+    }}>Hide account summary</Button>
+  </Popover>
+{:else}
+  {@render summary()}
+{/if}
+```

@@ -1,7 +1,7 @@
 // Verifies production tree-shaking, CSS side-effect retention, dist freshness
 // enforcement, and emitted JS/CSS bundle sizes by packing the actual svelix
 // distribution tarball into an isolated consumer and inspecting Vite/Rolldown
-// production chunk module graphs and emitted CSS rules across all seven exports.
+// production chunk module graphs and emitted CSS rules across the public exports.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
@@ -30,7 +30,7 @@ ensureFreshDist(root);
 
 const workDir = mkdtempSync(join(tmpdir(), 'svelix-bundle-'));
 
-// Every shipped runtime module in dist/ corresponding to the 8 public exports
+// Every shipped runtime module in dist/ corresponding to the 9 public exports
 // plus the internal RadioGroup context module.
 const ALL_JS_MODULES = [
   'Button.svelte',
@@ -38,6 +38,7 @@ const ALL_JS_MODULES = [
   'Dialog.svelte',
   'Input.svelte',
   'Label.svelte',
+  'Popover.svelte',
   'Radio.svelte',
   'RadioGroup.svelte',
   'Separator.svelte',
@@ -51,6 +52,7 @@ const ALL_STYLE_MODULES = [
   'Dialog.svelte',
   'Input.svelte',
   'Label.svelte',
+  'Popover.svelte',
   'Radio.svelte',
   'RadioGroup.svelte',
   'Separator.svelte'
@@ -64,6 +66,7 @@ const COMPONENT_CSS_PATTERNS = {
   'Dialog.svelte': /:where\(dialog(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)::backdrop/,
   'Input.svelte': /::placeholder/,
   'Label.svelte': /:where\(label[^\)]*\)\{[^}]*font-weight:\s*500/,
+  'Popover.svelte': /:where\(div\[popover\](?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
   'Radio.svelte': /:where\(input\[type=['"]?radio['"]?\][^\)]*\)\{[^}]*inline-size:\s*1\.25em/,
   'RadioGroup.svelte': /:where\(fieldset/,
   'Separator.svelte': /data-svelix-orientation/
@@ -234,9 +237,20 @@ try {
       expectedStyles: ['Dialog.svelte']
     },
     {
+      name: 'popover-only',
+      app: `<script>
+  import { Popover } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Popover>Contextual help</Popover>
+`,
+      expectedJs: ['Popover.svelte'],
+      expectedStyles: ['Popover.svelte']
+    },
+    {
       name: 'all-components',
       app: `<script>
-  import { Button, Checkbox, Dialog, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
   import '@saku0512/svlix/styles.css';
   let val = $state('');
   let checked = $state(false);
@@ -251,6 +265,7 @@ try {
 <Separator />
 <Button>Submit</Button>
 <Dialog aria-label="Inspector">Dialog content</Dialog>
+<Popover>Contextual help</Popover>
 `,
       expectedJs: ALL_JS_MODULES,
       expectedStyles: ALL_STYLE_MODULES
@@ -335,7 +350,7 @@ try {
 
   // Verify partial barrel imports emit strictly smaller JS and CSS than importing all components.
   const full = results.get('all-components');
-  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only', 'dialog-only']) {
+  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only', 'dialog-only', 'popover-only']) {
     const partial = results.get(partialName);
     assert.ok(
       partial.jsSize.raw < full.jsSize.raw && partial.cssSize.raw < full.cssSize.raw,

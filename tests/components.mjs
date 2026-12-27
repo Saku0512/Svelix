@@ -282,7 +282,8 @@ try {
       role: node?.role?.value ?? null,
       name: node?.name?.value ?? null,
       description: node?.description?.value ?? null,
-      properties: props
+      properties: props,
+      controls: node?.properties?.find((prop) => prop.name === 'controls')?.value?.relatedNodes ?? []
     };
   };
 
@@ -2238,6 +2239,498 @@ try {
     await evaluate(`${dlg}.dispatchEvent(new Event('command'))`);
     assert.deepEqual((await dialogEvents('native')).map(({ type, currentTarget }) => [type, currentTarget]),
       [['command', 'dlg-confirm']]);
+  });
+
+  const popNode = (id) => `document.getElementById(${JSON.stringify(id)})`;
+  const popFocus = (id) => evaluate(`${popNode(id)}.focus()`);
+  const popActive = () => evaluate('document.activeElement.id');
+  const popState = () => evaluate(`JSON.parse(${popNode('pop-state')}.value)`);
+  const popMethods = (id, call) => evaluate(`${popNode(id)}.${call}`);
+  const popOpen = (...ids) => evaluate(`[${ids.map((id) => `${popNode(id)}.matches(':popover-open')`).join(', ')}]`);
+  const popFrames = () => evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  const popWait = async (description, condition) => {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      if (await evaluate(condition)) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail(`Popover observation timed out waiting for ${description}`);
+  };
+  const popFeatures = await evaluate(`(() => {
+    const peer = ${popNode('pop-peer')};
+    if (typeof peer.showPopover !== 'function' || !CSS.supports('selector(:popover-open)')) return null;
+    return {
+      invokers: 'popoverTargetElement' in HTMLButtonElement.prototype,
+      beforetoggle: 'onbeforetoggle' in peer,
+      toggle: 'ontoggle' in peer,
+      source: typeof ToggleEvent !== 'undefined' && 'source' in ToggleEvent.prototype
+    };
+  })()`);
+  console.log('Native popover features:', popFeatures ?? 'Popover API unavailable');
+  if (popFeatures && !popFeatures.invokers) {
+    console.log('Declarative popover invokers unavailable; exercising the connected-node method alternative.');
+  }
+  const popInvoke = async (invoker, target, method = 'togglePopover()') => {
+    if (popFeatures.invokers) await mouseClick(invoker);
+    else {
+      await popFocus(invoker);
+      await popMethods(target, method);
+    }
+  };
+
+  await runCase('popover: dismissal', async () => {
+    assert.deepEqual(await evaluate(`['pop-help', 'pop-anonymous', 'pop-nested', 'pop-sibling', 'pop-panel', 'pop-second']
+      .map((id) => document.getElementById(id)).map((node) => (node.id === 'pop-anonymous' ? node.firstElementChild : node)
+        .getAttribute('popover'))`), ['auto', 'auto', 'auto', 'auto', 'manual', 'manual']);
+    if (!popFeatures) return;
+    const help = popNode('pop-help');
+    const topic = popNode('pop-topic');
+    assert.deepEqual(await popOpen('pop-help', 'pop-nested', 'pop-panel', 'pop-second'), [false, false, false, false]);
+    await evaluate(`window.__popoverSnapshot = { help: ${help}, topic: ${topic} }`);
+    if (popFeatures.invokers) {
+      assert.deepEqual(await evaluate(`['pop-trigger', 'pop-native-toggle', 'pop-show', 'pop-hide', 'pop-disabled', 'pop-missing'].map((id) => {
+        const button = document.getElementById(id);
+        return [button.tagName, button.type, button.getAttribute('popovertarget'), button.getAttribute('popovertargetaction'),
+          button.popoverTargetElement?.id ?? null, button.popoverTargetAction];
+      })`), [
+        ['BUTTON', 'button', 'pop-help', null, 'pop-help', 'toggle'],
+        ['BUTTON', 'button', 'pop-help', null, 'pop-help', 'toggle'],
+        ['BUTTON', 'button', 'pop-help', 'show', 'pop-help', 'show'],
+        ['BUTTON', 'button', 'pop-help', 'hide', 'pop-help', 'hide'],
+        ['BUTTON', 'button', 'pop-help', null, 'pop-help', 'toggle'],
+        ['BUTTON', 'button', 'pop-missing-target', null, null, 'toggle']
+      ]);
+      await mouseClick('pop-disabled');
+      await mouseClick('pop-missing');
+      assert.deepEqual(await popOpen('pop-help'), [false], 'disabled and missing invokers leave the panel closed');
+    }
+
+    await popInvoke('pop-native-toggle', 'pop-help');
+    assert.deepEqual(await popOpen('pop-help'), [true]);
+    await popInvoke('pop-native-toggle', 'pop-help');
+    assert.deepEqual(await popOpen('pop-help'), [false]);
+    if (popFeatures.invokers) {
+      await popFocus('pop-native-toggle');
+      await key('Enter', 'Enter', 13);
+      assert.deepEqual(await popOpen('pop-help'), [true]);
+      await key(' ', 'Space', 32);
+      assert.deepEqual(await popOpen('pop-help'), [false]);
+    }
+    for (let count = 0; count < 2; count += 1) {
+      await popInvoke('pop-show', 'pop-help', 'showPopover()');
+      assert.deepEqual(await popOpen('pop-help'), [true]);
+    }
+    for (let count = 0; count < 2; count += 1) {
+      await popInvoke('pop-hide', 'pop-help', 'hidePopover()');
+      assert.deepEqual(await popOpen('pop-help'), [false]);
+    }
+
+    await popInvoke('pop-trigger', 'pop-help');
+    await popInvoke('pop-nested-trigger', 'pop-nested');
+    assert.deepEqual(await popOpen('pop-help', 'pop-nested'), [true, true]);
+    await popInvoke('pop-sibling-trigger', 'pop-sibling');
+    assert.deepEqual(await popOpen('pop-help', 'pop-nested', 'pop-sibling'), [false, false, true]);
+    await key('Escape', 'Escape', 27);
+    assert.deepEqual(await popOpen('pop-sibling'), [false]);
+
+    await popInvoke('pop-panel-trigger', 'pop-panel', 'showPopover()');
+    await popMethods('pop-second', 'showPopover()');
+    await popInvoke('pop-trigger', 'pop-help');
+    assert.deepEqual(await popOpen('pop-help', 'pop-panel', 'pop-second'), [true, true, true]);
+    await mouseClick('pop-away');
+    assert.deepEqual(await popOpen('pop-help', 'pop-panel', 'pop-second'), [false, true, true]);
+    await popInvoke('pop-trigger', 'pop-help');
+    await key('Escape', 'Escape', 27);
+    assert.deepEqual(await popOpen('pop-help', 'pop-panel', 'pop-second'), [false, true, true]);
+    await key('Escape', 'Escape', 27);
+    assert.deepEqual(await popOpen('pop-panel', 'pop-second'), [true, true]);
+    await popMethods('pop-panel', 'hidePopover()');
+    await popMethods('pop-second', 'hidePopover()');
+    assert.deepEqual(await popOpen('pop-panel', 'pop-second'), [false, false]);
+    assert.deepEqual(await evaluate(`[${help} === window.__popoverSnapshot.help,
+      ${topic} === window.__popoverSnapshot.topic, ${help}.contains(${topic}), getComputedStyle(${help}).display]`),
+    [true, true, true, 'none']);
+
+    const methodTrace = (id) => evaluate(`(() => {
+      const node = ${popNode(id)};
+      const results = [];
+      for (const call of [
+        () => node.showPopover(), () => node.showPopover(), () => node.hidePopover(),
+        () => node.hidePopover(), () => node.togglePopover(), () => node.togglePopover(),
+        () => node.togglePopover(true), () => node.togglePopover(false)
+      ]) results.push([call() ?? null, node.matches(':popover-open')]);
+      return results;
+    })()`);
+    const expectedTrace = [[null, true], [null, true], [null, false], [null, false],
+      [true, true], [false, false], [true, true], [false, false]];
+    assert.deepEqual(await methodTrace('pop-peer'), expectedTrace);
+    assert.deepEqual(await methodTrace('pop-help'), expectedTrace);
+
+    const errors = (id) => evaluate(`['showPopover', 'hidePopover', 'togglePopover'].map((method) => {
+      const clone = ${popNode(id)}.cloneNode();
+      try { clone[method](); } catch (error) { return [error instanceof DOMException, error.name]; }
+      return null;
+    })`);
+    const peerErrors = await errors('pop-peer');
+    assert.ok(peerErrors.some((error) => error?.[0] && error[1]), 'native disconnected calls expose DOMExceptions');
+    assert.deepEqual(await errors('pop-help'), peerErrors);
+
+    const modeTrace = async (id) => {
+      const node = popNode(id);
+      await evaluate(`window.__popoverModeNode = ${node}`);
+      await popMethods(id, 'showPopover()');
+      await invokeFixtureControl('pop-mode');
+      const manual = await evaluate(`[${node} === window.__popoverModeNode,
+        ${node}.getAttribute('popover'), ${node}.matches(':popover-open')]`);
+      await popMethods(id, 'showPopover()');
+      await invokeFixtureControl('pop-mode');
+      const auto = await evaluate(`[${node} === window.__popoverModeNode,
+        ${node}.getAttribute('popover'), ${node}.matches(':popover-open')]`);
+      await popMethods(id, 'hidePopover()');
+      return [manual, auto];
+    };
+    const peerModes = await modeTrace('pop-peer');
+    assert.deepEqual(peerModes.map((entry) => entry.slice(0, 2)), [[true, 'manual'], [true, 'auto']]);
+    assert.deepEqual(await modeTrace('pop-help'), peerModes);
+    assert.equal(await evaluate(`${topic} === window.__popoverSnapshot.topic`), true);
+  });
+
+  await runCase('popover: event delivery', async () => {
+    if (!popFeatures) return;
+    const help = popNode('pop-help');
+    const peer = popNode('pop-peer');
+    await popFrames();
+    await invokeFixtureControl('pop-clear-events');
+    await evaluate(`(() => {
+      window.__peerPopoverEvents = [];
+      window.__vetoPeerPopover = true;
+      window.__observePeerPopover = new AbortController();
+      for (const type of ['beforetoggle', 'toggle']) ${peer}.addEventListener(type, (event) => {
+        if (window.__vetoPeerPopover && type === 'beforetoggle') event.preventDefault();
+        window.__peerPopoverEvents.push({
+          type, target: event.target.id, currentTarget: event.currentTarget.id, cancelable: event.cancelable,
+          canceled: event.defaultPrevented, open: ${peer}.matches(':popover-open'), oldState: event.oldState,
+          newState: event.newState, source: event.source?.id ?? null
+        });
+      }, { signal: window.__observePeerPopover.signal });
+    })()`);
+    const callbacks = async () => {
+      const { events } = await popState();
+      assert.equal(events.length % 2, 0, 'each delivered native event has exactly one callback');
+      for (let i = 0; i < events.length; i += 2) {
+        const { listener: nativeListener, canceled, ...native } = events[i];
+        const { listener, canceled: callbackCanceled, ...callback } = events[i + 1];
+        assert.equal(nativeListener, 'native');
+        assert.equal(listener, 'callback');
+        assert.equal(canceled, false, 'the capture listener sees the event before the callback');
+        assert.deepEqual(callback, native, 'the native listener and callback see the same original event');
+      }
+      return events.filter(({ listener }) => listener === 'callback')
+        .map(({ listener, identity, ...event }) => event);
+    };
+    const normalized = (events) => events.map(({ target, currentTarget, source, ...event }) => {
+      assert.equal(target, currentTarget);
+      return { ...event, source: source === null ? null : 'invoker' };
+    });
+    const compareToPeer = async () => {
+      const observed = await callbacks();
+      assert.ok(observed.every(({ target, currentTarget }) => target === 'pop-help' && currentTarget === 'pop-help'));
+      assert.deepEqual(normalized(observed), normalized(await evaluate('window.__peerPopoverEvents')));
+      return observed;
+    };
+    const rapid = (node) => `${node}.showPopover(); ${node}.hidePopover(); ${node}.showPopover();`;
+    const callbackCount = `JSON.parse(${popNode('pop-state')}.value).events.filter((event) => event.listener === 'callback').length`;
+
+    await invokeFixtureControl('pop-veto');
+    const syncVeto = await evaluate(`(() => {
+      ${help}.showPopover();
+      const helpOpened = ${help}.matches(':popover-open');
+      ${peer}.showPopover();
+      return [helpOpened, ${peer}.matches(':popover-open'), window.__peerPopoverEvents.length];
+    })()`);
+    const stateAfterVeto = !popFeatures.beforetoggle;
+    assert.deepEqual(syncVeto, [stateAfterVeto, stateAfterVeto, popFeatures.beforetoggle ? 1 : 0]);
+    if (!popFeatures.beforetoggle) await evaluate(`${help}.hidePopover(); ${peer}.hidePopover()`);
+    await popFrames();
+    const vetoed = await compareToPeer();
+    if (popFeatures.beforetoggle) {
+      assert.deepEqual(vetoed.map(({ type, oldState, newState, canceled, cancelable, open }) =>
+        [type, oldState, newState, canceled, cancelable, open]), [['beforetoggle', 'closed', 'open', true, true, false]]);
+    }
+
+    await invokeFixtureControl('pop-veto');
+    await invokeFixtureControl('pop-clear-events');
+    await evaluate(`window.__peerPopoverEvents.length = 0; window.__vetoPeerPopover = false;`);
+    const beforeCount = popFeatures.beforetoggle ? 3 : 0;
+    const toggleCount = popFeatures.toggle ? 1 : 0;
+    const componentFinalState = await evaluate(`(() => { ${rapid(help)} return ${help}.matches(':popover-open'); })()`);
+    assert.equal(componentFinalState, true);
+    await popWait('rapid component events', `${callbackCount} === ${beforeCount + toggleCount}`);
+    const rapidEvents = await callbacks();
+    await popMethods('pop-help', 'hidePopover()');
+    await popFrames();
+    const peerSync = await evaluate(`(() => {
+      ${rapid(peer)}
+      return [${peer}.matches(':popover-open'), window.__peerPopoverEvents.map(({ type }) => type)];
+    })()`);
+    assert.deepEqual(peerSync, [true, Array(beforeCount).fill('beforetoggle')]);
+    await popWait('coalesced native peer events', `window.__peerPopoverEvents.length === ${beforeCount + toggleCount}`);
+    assert.deepEqual(normalized(rapidEvents), normalized(await evaluate('window.__peerPopoverEvents')));
+    assert.deepEqual(rapidEvents.map(({ type, oldState, newState, cancelable, open }) =>
+      [type, oldState, newState, cancelable, open]), [
+      ...(popFeatures.beforetoggle ? [
+        ['beforetoggle', 'closed', 'open', true, false],
+        ['beforetoggle', 'open', 'closed', false, true],
+        ['beforetoggle', 'closed', 'open', true, false]
+      ] : []),
+      ...(popFeatures.toggle ? [['toggle', 'closed', 'open', false, true]] : [])
+    ]);
+    assert.equal((await callbacks()).length, beforeCount + toggleCount * 2 + Number(popFeatures.beforetoggle));
+
+    await popMethods('pop-peer', 'hidePopover()');
+    await popFrames();
+    await invokeFixtureControl('pop-clear-events');
+    await evaluate('window.__peerPopoverEvents.length = 0');
+    const transitionCount = Number(popFeatures.beforetoggle) + toggleCount;
+    await popInvoke('pop-trigger', 'pop-help');
+    await popWait('invoker opening events', `${callbackCount} === ${transitionCount}`);
+    const opened = await callbacks();
+    assert.ok(opened.every(({ source }) => source === (popFeatures.source && popFeatures.invokers ? 'pop-trigger' : null)));
+    await invokeFixtureControl('pop-veto');
+    await popMethods('pop-help', 'hidePopover()');
+    await popWait('non-vetoable closing events', `${callbackCount} === ${transitionCount * 2}`);
+    assert.deepEqual(await popOpen('pop-help'), [false]);
+    const closed = (await callbacks()).slice(transitionCount);
+    assert.ok(closed.every(({ cancelable, canceled, oldState, newState, source }) =>
+      !cancelable && !canceled && oldState === 'open' && newState === 'closed' && source === null));
+
+    await popInvoke('pop-peer-trigger', 'pop-peer');
+    await popWait('peer invoker opening events', `window.__peerPopoverEvents.length === ${transitionCount}`);
+    const peerOpened = await evaluate('window.__peerPopoverEvents');
+    assert.ok(peerOpened.every(({ source }) => source === (popFeatures.source && popFeatures.invokers ? 'pop-peer-trigger' : null)));
+    await evaluate('window.__vetoPeerPopover = true');
+    await popMethods('pop-peer', 'hidePopover()');
+    await popWait('peer non-vetoable close', `window.__peerPopoverEvents.length === ${transitionCount * 2}`);
+    assert.deepEqual(await popOpen('pop-peer'), [false]);
+    await compareToPeer();
+    await invokeFixtureControl('pop-veto');
+    await evaluate('window.__observePeerPopover.abort()');
+  });
+
+  await runCase('popover: focus and form', async () => {
+    const trigger = await getAxNode('pop-trigger');
+    assert.deepEqual([trigger.role, trigger.name], ['button', 'Help']);
+    assert.deepEqual(await evaluate(`['pop-trigger', 'pop-help'].map((id) => {
+      const node = document.getElementById(id);
+      return ['role', 'aria-expanded', 'aria-haspopup', 'aria-modal', 'aria-live'].map((name) => node.hasAttribute(name));
+    })`), [[false, false, false, false, false], [false, false, false, false, false]]);
+    if (!popFeatures) return;
+
+    assert.equal((await getAxNode('pop-topic')).ignored, true);
+    await popInvoke('pop-trigger', 'pop-help');
+    assert.equal(await popActive(), 'pop-trigger', 'ordinary invocation leaves focus on the button');
+    const field = await getAxNode('pop-topic');
+    assert.deepEqual([field.ignored, field.role, field.name], [false, 'textbox', 'Topic']);
+    const surface = await getAxNode('pop-help');
+    assert.ok(['group', 'generic', 'none', null].includes(surface.role), `unexpected AX role ${surface.role}`);
+    const openedTrigger = await getAxNode('pop-trigger');
+    await key('Tab', 'Tab', 9);
+    assert.equal(await popActive(), 'pop-topic');
+    await key('Tab', 'Tab', 9);
+    assert.equal(await popActive(), 'pop-nested-trigger');
+    const shiftTab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 };
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, ...shiftTab });
+    assert.equal(await popActive(), 'pop-topic');
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, ...shiftTab });
+    assert.equal(await popActive(), 'pop-trigger');
+
+    if (popFeatures.invokers) {
+      await key('Enter', 'Enter', 13);
+      assert.deepEqual(await popOpen('pop-help'), [false]);
+      await key(' ', 'Space', 32);
+      assert.deepEqual(await popOpen('pop-help'), [true]);
+    }
+    await mouseClick('pop-away');
+    assert.equal(await popActive(), 'pop-away', 'light dismissal keeps the destination focused');
+    assert.deepEqual(await popOpen('pop-help'), [false]);
+    assert.equal((await getAxNode('pop-topic')).ignored, true);
+    const closedTrigger = await getAxNode('pop-trigger');
+
+    const nativeClosed = await getAxNode('pop-peer-trigger');
+    await popInvoke('pop-peer-trigger', 'pop-peer');
+    assert.deepEqual(await popOpen('pop-peer'), [true]);
+    assert.equal(surface.role, (await getAxNode('pop-peer')).role, 'a native div popover has the same AX role');
+    if (popFeatures.invokers) {
+      const nativeOpened = await getAxNode('pop-peer-trigger');
+      for (const property of ['expanded', 'hasPopup']) {
+        assert.equal(closedTrigger.properties[property], nativeClosed.properties[property], `closed AX ${property}`);
+        assert.equal(openedTrigger.properties[property], nativeOpened.properties[property], `open AX ${property}`);
+      }
+      for (const [wrapped, native] of [[closedTrigger, nativeClosed], [openedTrigger, nativeOpened]]) {
+        assert.equal(wrapped.controls.length, native.controls.length, 'native and Svelix invokers expose the same relationships');
+        for (const [id, related] of [['pop-help', wrapped.controls], ['pop-peer', native.controls]]) {
+          if (!related.length) continue;
+          const { result } = await send('Runtime.evaluate', { expression: popNode(id) });
+          const { node } = await send('DOM.describeNode', { objectId: result.objectId });
+          assert.deepEqual(related.map((relation) => relation.backendDOMNodeId), [node.backendNodeId]);
+        }
+      }
+    }
+    await popMethods('pop-peer', 'hidePopover()');
+
+    await popInvoke('pop-sibling-trigger', 'pop-sibling');
+    assert.equal(await popActive(), 'pop-autofocus');
+    await key('Escape', 'Escape', 27);
+    assert.equal(await popActive(), 'pop-sibling-trigger', 'Escape restores focus after autofocus in an auto popover');
+
+    const manualHideFocus = async (panel) => {
+      await popInvoke(`${panel}-trigger`, panel, 'showPopover()');
+      await popFocus(`${panel}-hide`);
+      assert.equal(await popActive(), `${panel}-hide`);
+      if (popFeatures.invokers) await key('Enter', 'Enter', 13);
+      else await popMethods(panel, 'hidePopover()');
+      assert.deepEqual(await popOpen(panel), [false]);
+      await popFrames();
+      const active = await popActive();
+      return active.startsWith(panel) ? active.slice(panel.length) : active;
+    };
+    assert.equal(await manualHideFocus('pop-panel'), await manualHideFocus('pop-native-panel'),
+      'manual hide keeps the native focus behavior');
+    await popInvoke('pop-panel-trigger', 'pop-panel', 'showPopover()');
+    await mouseClick('pop-away');
+    await popMethods('pop-panel', 'hidePopover()');
+    assert.equal(await popActive(), 'pop-away');
+
+    const form = popNode('pop-form');
+    const topic = popNode('pop-topic');
+    const formState = () => evaluate(`[
+      ${topic}.form === ${form}, ${topic}.willValidate, ${topic}.validity.valueMissing,
+      ${topic}.value, Object.fromEntries(new FormData(${form}))
+    ]`);
+    assert.deepEqual(await formState(), [true, true, false, 'Billing', { topic: 'Billing' }]);
+    await popInvoke('pop-trigger', 'pop-help');
+    await popFocus('pop-topic');
+    await evaluate(`${topic}.setSelectionRange(${topic}.value.length, ${topic}.value.length)`);
+    await send('Input.insertText', { text: ' details' });
+    await mouseClick('pop-away');
+    assert.deepEqual(await formState(), [true, true, false, 'Billing details', { topic: 'Billing details' }]);
+    assert.deepEqual((await popState()).submissions, [], 'opening and hiding must not submit');
+    await mouseClick('pop-form-submit');
+    assert.deepEqual((await popState()).submissions, [{ topic: 'Billing details', submitter: 'save' }]);
+
+    await evaluate(`${topic}.value = ''`);
+    assert.deepEqual(await formState(), [true, true, true, '', { topic: '' }]);
+    assert.equal(await evaluate(`${form}.checkValidity()`), false);
+    await mouseClick('pop-form-submit');
+    assert.equal((await popState()).invalid, 2, 'native validity checks and submit reach the hidden input');
+    assert.equal((await popState()).submissions.length, 1);
+    await mouseClick('pop-form-reset');
+    assert.equal((await popState()).resets, 1);
+    assert.deepEqual(await formState(), [true, true, false, 'Billing', { topic: 'Billing' }]);
+    assert.deepEqual(await popOpen('pop-help'), [false]);
+  });
+
+  await runCase('popover: scope', async () => {
+    const help = popNode('pop-help');
+    assert.deepEqual(await evaluate(`(() => {
+      const node = ${help};
+      const empty = document.querySelector('#pop-anonymous div');
+      return [node.tagName, node.parentElement.id, node.classList.contains('popover-fixture'),
+        node.style.getPropertyValue('--fixture-popover').trim(), node.dataset.popoverKind,
+        node.getAttribute('aria-describedby'), empty.hasAttribute('id'), empty.childElementCount, empty.textContent.trim()];
+    })()`), ['DIV', 'pop-form', true, 'forwarded', 'help', 'pop-help-description', false, 0, '']);
+
+    await invokeFixtureControl('pop-fallback-control');
+    assert.deepEqual(await evaluate(`[
+      ${popNode('pop-fallback-trigger')} === null, ${popNode('pop-enhanced-help')} === null,
+      ${popNode('pop-inline-help')}.textContent, getComputedStyle(${popNode('pop-inline-help')}).display
+    ]`), [true, true, 'Visit account settings for billing help.', 'block']);
+
+    if (popFeatures) {
+      const scopes = ['pop-light', 'pop-dark', 'pop-nested-light', 'pop-token', 'pop-class'];
+      for (const id of scopes) await popMethods(id, 'showPopover()');
+      assert.deepEqual(await evaluate(`${JSON.stringify(scopes)}.map((id) =>
+        getComputedStyle(document.getElementById(id)).backgroundColor)`),
+      ['rgb(255, 255, 255)', 'rgb(15, 23, 42)', 'rgb(255, 255, 255)', 'rgb(124, 58, 237)', 'rgb(4, 120, 87)']);
+      await popMethods('pop-host', 'showPopover()');
+      await popMethods('pop-style-peer', 'showPopover()');
+      const styleState = (id) => evaluate(`(() => {
+        const style = getComputedStyle(${popNode(id)});
+        return ['backgroundColor', 'borderWidth', 'padding', 'fontFamily'].map((prop) => style[prop]);
+      })()`);
+      assert.deepEqual(await styleState('pop-host'), await styleState('pop-style-peer'), 'styles leave a plain adjacent popover alone');
+      assert.deepEqual(await evaluate(`(() => {
+        const peer = ${popNode('pop-style-peer')};
+        const light = ${popNode('pop-light')};
+        const peerStyles = getComputedStyle(peer);
+        const component = getComputedStyle(light);
+        const custom = getComputedStyle(${popNode('pop-class')});
+        const rect = light.getBoundingClientRect();
+        const native = peer.getBoundingClientRect();
+        return [
+          ['display', 'position'].every((prop) => peerStyles[prop] === component[prop]),
+          Math.abs(rect.left + rect.right - native.left - native.right) <= 1,
+          Math.abs(rect.top + rect.bottom - native.top - native.bottom) <= 1,
+          custom.top, custom.left, custom.marginTop, component.fontFamily, component.fontSize,
+          light.parentElement.id
+        ];
+      })()`), [true, true, true, '32px', '16px', '0px', 'monospace', '19px', 'pop-styles']);
+      for (const id of [...scopes, 'pop-host', 'pop-style-peer']) await popMethods(id, 'hidePopover()');
+
+      const overflow = popNode('pop-overflow');
+      await popMethods('pop-overflow', 'showPopover()');
+      assert.deepEqual(await evaluate(`[
+        ${overflow}.offsetWidth <= innerWidth, ${overflow}.offsetHeight <= innerHeight,
+        ${overflow}.scrollHeight > ${overflow}.clientHeight, getComputedStyle(${overflow}).overflowY
+      ]`), [true, true, true, 'auto']);
+      await popMethods('pop-overflow', 'hidePopover()');
+
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+      try {
+        await popFocus('pop-focus-trigger');
+        if (popFeatures.invokers) await key('Enter', 'Enter', 13);
+        else await popMethods('pop-focus', 'showPopover()');
+        if (await popActive() !== 'pop-focus') await key('Tab', 'Tab', 9);
+        const surface = popNode('pop-focus');
+        assert.deepEqual(await evaluate(`[
+          matchMedia('(forced-colors: active)').matches, document.activeElement === ${surface},
+          getComputedStyle(${surface}).borderStyle, ${surface}.matches(':focus-visible'),
+          getComputedStyle(${surface}).outlineStyle
+        ]`), [true, true, 'solid', true, 'solid']);
+        await key('Escape', 'Escape', 27);
+        const surfaceEvents = (await popState()).surface;
+        assert.ok(surfaceEvents.includes('focus:pop-focus'));
+        assert.ok(surfaceEvents.includes('Escape:pop-focus'));
+        assert.deepEqual(await popOpen('pop-focus'), [false]);
+      } finally {
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'none' }] });
+      }
+    }
+
+    await popFrames();
+    await invokeFixtureControl('pop-clear-events');
+    assert.equal((await popState()).attached, 'pop-help');
+    await evaluate(`window.__removedPopover = ${help}`);
+    await invokeFixtureControl('pop-remount');
+    assert.equal(await evaluate('window.__removedPopover.isConnected'), false);
+    assert.deepEqual([(await popState()).attached, (await popState()).cleanups], ['undefined', 1]);
+    if (popFeatures) {
+      await evaluate("window.__removedPopover.dispatchEvent(new Event('toggle'))");
+      assert.deepEqual((await popState()).events.filter(({ listener }) => listener === 'native'), [],
+        'the attachment removed its native listeners from the detached node');
+    }
+    await invokeFixtureControl('pop-remount');
+    assert.deepEqual(await evaluate(`[${help} === window.__removedPopover, ${help}.getAttribute('popover')]`), [false, 'auto']);
+    assert.equal((await popState()).attached, 'pop-help');
+    if (popFeatures) {
+      await popMethods('pop-help', 'showPopover()');
+      assert.deepEqual(await popOpen('pop-help'), [true]);
+      if (popFeatures.beforetoggle || popFeatures.toggle) {
+        await popWait('the replacement attachment listener', `JSON.parse(${popNode('pop-state')}.value).events.some(
+          (event) => event.listener === 'native' && event.currentTarget === 'pop-help' && event.newState === 'open')`);
+      }
+      await popMethods('pop-help', 'hidePopover()');
+    }
   });
 
   assert.deepEqual(pageErrors, [], 'unexpected browser runtime or console errors');

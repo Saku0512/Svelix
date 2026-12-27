@@ -7,6 +7,7 @@
     Dialog,
     Input,
     Label,
+    Popover,
     Radio,
     RadioGroup,
     Separator
@@ -32,6 +33,14 @@
     untrack(() => { dialogAttachments += 1; });
     node.dataset.capturedDialog = String(!node.hasAttribute('data-svelix-ssr'));
     return () => { delete node.dataset.capturedDialog; };
+  };
+
+  let popoverAttachments = $state(0);
+  let popoverEvents = $state<string[]>([]);
+  const capturePopover: Attachment<HTMLDivElement> = (node) => {
+    untrack(() => { popoverAttachments += 1; });
+    node.dataset.capturedPopover = 'true';
+    return () => { delete node.dataset.capturedPopover; };
   };
 
   onMount(() => {
@@ -120,4 +129,20 @@
   {/if}
   <output id="ssr-dialog-attachments">{dialogAttachments}</output>
   <output id="ssr-dialog-events">{JSON.stringify(dialogEvents)}</output>
+
+  <section id="ssr-popover-example">
+    <Button id="ssr-help-trigger" type="button" popovertarget="ssr-help">Help</Button>
+    <Popover
+      id="ssr-help"
+      onbeforetoggle={(event) => popoverEvents.push(event.type)}
+      ontoggle={(event) => popoverEvents.push(event.type)}
+      {@attach capturePopover}
+    >
+      <p id="ssr-help-text">Find your billing settings.</p>
+      <Button id="ssr-help-hide" type="button" popovertarget="ssr-help" popovertargetaction="hide">Hide help</Button>
+    </Popover>
+    <Popover id="ssr-panel" popover="manual"><p id="ssr-panel-text">Account summary</p></Popover>
+  </section>
+  <output id="ssr-popover-attachments">{popoverAttachments}</output>
+  <output id="ssr-popover-events">{JSON.stringify(popoverEvents)}</output>
 </main>

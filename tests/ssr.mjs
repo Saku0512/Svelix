@@ -131,6 +131,12 @@ try {
   assert.match(firstRender.body, /<output id="ssr-dialog-attachments">0<\/output>/);
   assert.doesNotMatch(firstRender.body, /data-captured-dialog/);
 
+  assert.match(firstRender.body, /<button[^>]*id="ssr-help-trigger"[^>]*popovertarget="ssr-help"/);
+  assert.match(firstRender.body, /<div[^>]*id="ssr-help"[^>]*popover="auto"[^>]*>[\s\S]*?<p id="ssr-help-text">Find your billing settings\.<\/p>/);
+  assert.match(firstRender.body, /<div[^>]*id="ssr-panel"[^>]*popover="manual"[^>]*>[\s\S]*?<p id="ssr-panel-text">Account summary<\/p>/);
+  assert.match(firstRender.body, /<output id="ssr-popover-attachments">0<\/output>/);
+  assert.doesNotMatch(firstRender.body, /data-captured-popover/);
+
   const unnamedMatches = [
     ...firstRender.body.matchAll(/<input[^>]*id="ssr-unnamed-(?:light|dark)"[^>]*name="([^"]+)"/g)
   ];
@@ -165,7 +171,13 @@ try {
       separator: document.getElementById('ssr-sep-dynamic'),
       confirm: document.getElementById('ssr-confirm'),
       inspector: document.getElementById('ssr-inspector'),
-      dialogCollision: document.getElementById('ssr-dialog-collision')
+      dialogCollision: document.getElementById('ssr-dialog-collision'),
+      help: document.getElementById('ssr-help'),
+      helpTrigger: document.getElementById('ssr-help-trigger'),
+      helpText: document.getElementById('ssr-help-text'),
+      helpHide: document.getElementById('ssr-help-hide'),
+      panel: document.getElementById('ssr-panel'),
+      panelText: document.getElementById('ssr-panel-text')
     };
   </script>
   <script type="module" src="./entry-client.js"></script>
@@ -582,6 +594,93 @@ try {
     assert.deepEqual(await ssrDialogEvents(), []);
   } catch (error) {
     error.message = `[dialog: early modal] ${error.message}`;
+    throw error;
+  }
+
+  try {
+    await navigateBeforeHydration('early-popover');
+    const popoverFeatures = await evaluate(`(() => {
+      const { help, helpTrigger } = window.__ssrSnapshot;
+      return { methods: typeof help.showPopover === 'function' && CSS.supports('selector(:popover-open)'),
+        invokers: 'popoverTargetElement' in helpTrigger, beforetoggle: 'onbeforetoggle' in help,
+        toggle: 'ontoggle' in help };
+    })()`);
+    const inPlace = () => evaluate(`Object.entries(window.__ssrSnapshot).filter(([key]) =>
+      key.startsWith('help') || key.startsWith('panel')).every(([, node]) => document.getElementById(node.id) === node)`);
+    const parsedPopoverState = () => evaluate(`(() => {
+      const { help, helpText, panel, panelText } = window.__ssrSnapshot;
+      return [help.getAttribute('popover'), panel.getAttribute('popover'),
+        help.parentElement.id, panel.parentElement.id, help.contains(helpText), panel.contains(panelText),
+        getComputedStyle(help).display, getComputedStyle(panel).display,
+        document.activeElement.id || document.activeElement.tagName,
+        document.getElementById('ssr-popover-attachments').value, help.dataset.capturedPopover ?? null];
+    })()`);
+    const stateBeforeHydration = ['auto', 'manual', 'ssr-popover-example', 'ssr-popover-example', true, true,
+      ...(popoverFeatures.methods ? ['none', 'none'] : ['block', 'block']), 'BODY', '0', null];
+    assert.equal(await inPlace(), true);
+    assert.deepEqual(await parsedPopoverState(), stateBeforeHydration);
+    const events = "JSON.parse(document.getElementById('ssr-popover-events').value)";
+    const assertActiveAttachment = async () => {
+      assert.equal(await inPlace(), true);
+      assert.deepEqual((await parsedPopoverState()).slice(-2), ['1', 'true']);
+    };
+
+    if (!popoverFeatures.methods) {
+      console.log('SSR native popover methods unavailable; exercising the in-place inline content alternative.');
+      await hydrateNow();
+      await assertActiveAttachment();
+      assert.deepEqual((await parsedPopoverState()).slice(0, -2), stateBeforeHydration.slice(0, -2));
+      assert.deepEqual(await evaluate(events), []);
+    } else {
+      const expected = [
+        ...(popoverFeatures.beforetoggle ? ['beforetoggle'] : []),
+        ...(popoverFeatures.toggle ? ['toggle'] : [])
+      ];
+      const activateHelp = async (key, method) => {
+        await evaluate(`window.__ssrSnapshot.${key}.focus()`);
+        if (popoverFeatures.invokers) {
+          const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+          await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter });
+          await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+        } else await evaluate(`window.__ssrSnapshot.help.${method}()`);
+      };
+      if (!popoverFeatures.invokers) console.log('SSR popover invokers unavailable; using connected-node methods.');
+      await evaluate(`(() => {
+        window.__earlyPopoverEvents = [];
+        const { help } = window.__ssrSnapshot;
+        for (const type of ['beforetoggle', 'toggle']) {
+          help.addEventListener(type, (event) => window.__earlyPopoverEvents.push(event.type));
+        }
+      })()`);
+      const helpOpen = "window.__ssrSnapshot.help.matches(':popover-open')";
+      const earlyEvents = 'window.__earlyPopoverEvents';
+      await activateHelp('helpTrigger', 'showPopover');
+      await waitFor('early popover opening', `${helpOpen} && ${earlyEvents}.length === ${expected.length}`);
+      assert.deepEqual(await evaluate(earlyEvents), expected);
+      assert.equal(await evaluate('document.activeElement.id'), 'ssr-help-trigger');
+
+      await hydrateNow();
+      await assertActiveAttachment();
+      await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      assert.deepEqual((await parsedPopoverState()).slice(6, 9), ['block', 'none', 'ssr-help-trigger']);
+      assert.equal(await evaluate(helpOpen), true);
+      assert.deepEqual(await evaluate(earlyEvents), expected);
+      assert.deepEqual(await evaluate(events), [], 'hydration must not replay early popover events');
+
+      await activateHelp('helpHide', 'hidePopover');
+      await waitFor('hydrated popover hiding', `!${helpOpen} && ${events}.length === ${expected.length}`);
+      assert.deepEqual(await evaluate(events), expected);
+      assert.equal((await parsedPopoverState())[6], 'none');
+      await activateHelp('helpTrigger', 'showPopover');
+      await waitFor('hydrated popover reopening', `${helpOpen} && ${events}.length === ${expected.length * 2}`);
+      assert.deepEqual(await evaluate(events), [...expected, ...expected]);
+      assert.deepEqual(await evaluate(earlyEvents), [...expected, ...expected, ...expected]);
+      assert.equal(await evaluate('document.activeElement.id'), 'ssr-help-trigger');
+      await assertActiveAttachment();
+    }
+    console.log('SSR scenario passed: popover: early invocation');
+  } catch (error) {
+    error.message = `[popover: early invocation] ${error.message}`;
     throw error;
   }
 
