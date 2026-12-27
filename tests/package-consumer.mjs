@@ -65,6 +65,8 @@ const EXPECTED_PACKAGE_FILES = [
   'dist/Radio.svelte.d.ts',
   'dist/RadioGroup.svelte',
   'dist/RadioGroup.svelte.d.ts',
+  'dist/Select.svelte',
+  'dist/Select.svelte.d.ts',
   'dist/Separator.svelte',
   'dist/Separator.svelte.d.ts',
   'dist/index.d.ts',
@@ -137,8 +139,8 @@ try {
   assertPackedMarkdownLinksResolve(installedPackageRoot, 'CHANGELOG.md');
   writeFileSync(join(fixture, 'consumer.ts'), `import type { ComponentProps, Snippet } from 'svelte';
 import { createAttachmentKey, type Attachment } from 'svelte/attachments';
-import type { HTMLAttributes, HTMLDetailsAttributes, HTMLDialogAttributes } from 'svelte/elements';
-import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+import type { HTMLAttributes, HTMLDetailsAttributes, HTMLDialogAttributes, HTMLSelectAttributes } from 'svelte/elements';
+import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator } from '@saku0512/svlix';
 
 const button: ComponentProps<typeof Button> = {
   variant: 'outline',
@@ -242,6 +244,53 @@ const invalidPopoverBinding: ComponentProps<typeof Popover> = { 'bind:open': tru
 const invalidPopoverEventTarget: ComponentProps<typeof Popover> = { ontoggle: (event: ToggleEvent & { currentTarget: HTMLInputElement }) => {} };
 // @ts-expect-error forwarded attachments receive the div
 const invalidPopoverAttachment: ComponentProps<typeof Popover> = { [createAttachmentKey()]: captureInput };
+
+type SelectProps = ComponentProps<typeof Select>;
+const selectHandler: NonNullable<HTMLSelectAttributes['onchange']> = (event) => {
+  const node: HTMLSelectElement = event.currentTarget;
+  node.selectedOptions.item(0);
+};
+const captureSelect: Attachment<HTMLSelectElement> = (node) => { node.selectedOptions.item(0); };
+const selects: SelectProps[] = [
+  {}, { value: 'pro', defaultValue: '', children: helpText, onchange: selectHandler,
+    oninput: selectHandler, oninvalid: selectHandler, [createAttachmentKey()]: captureSelect },
+  { multiple: null, size: 2, value: null, defaultValue: null },
+  { multiple: false, size: 1.5, value: 'basic' },
+  { multiple: true, value: ['basic'], defaultValue: [] }
+];
+declare const ambiguous: boolean;
+// @ts-expect-error null requires numeric size
+const missingSelectSize: SelectProps = { value: null };
+// @ts-expect-error nullable defaults require numeric size
+const nullSelectSize: SelectProps = { size: null, defaultValue: null };
+// @ts-expect-error arrays require multiple
+const arraySingle: SelectProps = { value: ['pro'] };
+// @ts-expect-error multiple requires arrays
+const scalarMultiple: SelectProps = { multiple: true, value: 'pro' };
+// @ts-expect-error multiple values must all be strings
+const mixedSelect: SelectProps = { multiple: true, value: ['pro', 1] };
+// @ts-expect-error numeric values are unsupported
+const numberSelect: SelectProps = { value: 1 };
+// @ts-expect-error object values are unsupported
+const objectSelect: SelectProps = { value: {} };
+// @ts-expect-error single default must be a string
+const arrayDefault: SelectProps = { defaultValue: [] };
+// @ts-expect-error multiple default must be an array
+const stringDefault: SelectProps = { multiple: true, defaultValue: 'pro' };
+// @ts-expect-error unknown selection mode
+const unknownMode: SelectProps = { multiple: ambiguous, value: 'pro' };
+// @ts-expect-error select lacks a readonly attribute
+const readonlySelect: SelectProps = { readonly: true };
+// @ts-expect-error exact spelling
+const lowerSelect: SelectProps = { defaultvalue: 'pro' };
+// @ts-expect-error default is not bindable
+const boundDefault: SelectProps = { 'bind:defaultValue': 'pro' };
+// @ts-expect-error callback props only
+const legacySelect: SelectProps = { 'on:change': selectHandler };
+// @ts-expect-error wrong event target
+const wrongSelectTarget: SelectProps = { onchange: (event: Event & { currentTarget: HTMLInputElement }) => {} };
+// @ts-expect-error wrong attachment
+const wrongSelectAttachment: SelectProps = { [createAttachmentKey()]: captureInput };
 
 declare const disclosureSummary: Snippet;
 declare const summaryWithArgument: Snippet<[string]>;
@@ -464,7 +513,7 @@ void [
   const docs = readFileSync(join(root, 'docs/components.md'), 'utf8')
     .replaceAll('\r\n', '\n')
     .split(/^## /m);
-  const documentedComponents = [['Dialog', 2], ['Popover', 2], ['Disclosure', 2]];
+  const documentedComponents = [['Dialog', 2], ['Popover', 2], ['Disclosure', 2], ['Select', 3]];
   const exampleNames = [];
   for (const [name, count] of documentedComponents) {
     const section = docs.find((section) => section.startsWith(name + '\n'));
@@ -482,7 +531,7 @@ void [
   writeFileSync(join(fixture, 'index.html'), '<div id="app"></div><script type="module" src="/main.js"></script>');
   writeFileSync(join(fixture, 'main.js'), "import '@saku0512/svlix';\nimport '@saku0512/svlix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
   writeFileSync(join(fixture, 'App.svelte'), `<script lang="ts">
-  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator } from '@saku0512/svlix';
   import type { Attachment } from 'svelte/attachments';
 ${exampleImports}
   const captureDialog: Attachment<HTMLDialogElement> = (node) => {
@@ -497,6 +546,10 @@ ${exampleImports}
     node.dataset.fixture = String(node.open);
     return () => { delete node.dataset.fixture; };
   };
+  let selectedPlan = $state('pro');
+  let selectedList = $state<string | null>(null);
+  let selectedMany = $state<string[]>([]);
+  const captureSelect: Attachment<HTMLSelectElement> = (node) => { node.selectedOptions.item(0); };
   let email = $state('');
   let size = $state('m');
   let toppings = $state<string[]>([]);
@@ -564,6 +617,10 @@ ${exampleImports}
 <Disclosure name="faq">
   {#snippet summary()}Payment answers{/snippet}
 </Disclosure>
+<Select bind:value={selectedPlan} defaultValue="pro" {@attach captureSelect}
+  onchange={(event) => event.currentTarget.selectedOptions.item(0)}><option value="pro">Pro</option></Select>
+<Select size={2} bind:value={selectedList} defaultValue={null} />
+<Select multiple bind:value={selectedMany} defaultValue={[]} />
 ${exampleMarkup}
 `);
   execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', fixture], { stdio: 'inherit' });
@@ -600,6 +657,33 @@ ${exampleMarkup}
 </script>
 
 <Disclosure summary="Invalid name binding" bind:name={group} /> <!-- expected-error -->
+`,
+    messages: [/non-bindable inside the component/]
+  }, {
+    name: 'InvalidSingle.svelte',
+    source: `<script lang="ts">
+  import { Select } from '@saku0512/svlix';
+  let value = $state(['pro']);
+</script>
+<Select bind:value /> <!-- expected-error -->
+`,
+    messages: [/not assignable/]
+  }, {
+    name: 'InvalidMultiple.svelte',
+    source: `<script lang="ts">
+  import { Select } from '@saku0512/svlix';
+  let value = $state('pro');
+</script>
+<Select multiple bind:value /> <!-- expected-error -->
+`,
+    messages: [/not assignable/]
+  }, {
+    name: 'InvalidSelectDefault.svelte',
+    source: `<script lang="ts">
+  import { Select } from '@saku0512/svlix';
+  let value = $state('pro');
+</script>
+<Select bind:defaultValue={value} /> <!-- expected-error -->
 `,
     messages: [/non-bindable inside the component/]
   }];

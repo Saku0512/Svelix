@@ -569,3 +569,136 @@ Use `ComponentProps<typeof Disclosure>` to refer to the props in TypeScript.
 
 <p>Invoice answer is {invoiceOpen ? 'expanded' : 'collapsed'}.</p>
 ```
+
+## Select
+
+Select renders one native `<select>`. Supply `<option>` elements directly or group them with labeled `<optgroup>` elements. Use a visible wrapping label or match a label's `for` with a unique `id`.
+
+### API
+
+| Prop | Type | Default | Ownership |
+| --- | --- | --- | --- |
+| `children` | `Snippet` | Omitted | Your options render directly inside the select. Omission gives an empty list. |
+| `multiple` | `true` or `false \| null` | Omitted, single | Choose a known mode. Use separate Svelte branches to switch modes. |
+| `size` | `number \| null` | Browser default | Forwarded as written. The browser determines display size. |
+| `value`, `bind:value` | `string`, `string \| null` or `string[]` | Omitted | Only `value` is bindable. Choose the model below and initialize a binding to a defined value. |
+| `defaultValue` | Same model as `value` | Initial defined `value`, otherwise native defaults | Sets the reset selection for this mount. Arrays are copied. |
+| `oninput`, `onchange`, `oninvalid` | Native `Event` callbacks with `currentTarget: HTMLSelectElement` | Omitted | Read the native node during delivery. The binding updates on change. |
+| Other native attributes and attachments | `HTMLSelectAttributes`, `Attachment<HTMLSelectElement>` | Native defaults | Includes `name`, `form`, `autocomplete`, `required`, `disabled`, ARIA, `class` and `style`. Select has no `readonly`. |
+
+Use `ComponentProps<typeof Select>` from `svelte` for the prop type. Use callback props and the exact spelling `defaultValue`.
+
+### Behavior and limits
+
+For single selection, match the binding to the **display size**. TypeScript requires a numeric size for nullable values. It cannot prove how the browser parses the number or distinguish a one-way string from a string binding.
+
+| Single-select `size` | Native behavior | Supported binding |
+| --- | --- | --- |
+| Omitted, `undefined`, `null` or `1` | Compact | `string` |
+| `2`, `3` or another valid positive HTML integer above one | Larger list | `string \| null` |
+| `size={1.5}` | Invalid integer, parsed prefix gives one | `string` while compact |
+| `size={2.5}` | Invalid integer, parsed prefix gives two | Neither string nor nullable binding. Native use and one-way strings are supported. |
+| `0`, `-1`, `NaN` or `Infinity` | Invalid positive integer | `string` only if compact, otherwise no binding |
+
+In a larger single list, `null` clears selection. Both no selection and a real empty-valued option report `.value === ''`. Check `selectedIndex`. Index `-1` contributes no form entry and fails `required`. A selected, enabled empty option contributes `''` and satisfies a required larger list. In a required compact select, make the first option a direct empty-valued placeholder. That placeholder fails validation.
+
+For `multiple` use an array of distinct strings. A change or successful reset writes a fresh array in option order. Read `selectedOptions` for all selections and `FormData.getAll(name)` for submitted values. The scalar `.value` reports only the first selection. Disabled options and disabled groups are excluded from submission. Disabled controls, including those in disabled fieldsets, skip focus, validation and submission. An empty or missing name contributes no value.
+
+With neither value prop, native `selected` attributes supply the defaults. Option text can supply the value. A compact single select normally falls back to the first enabled option. Larger and multiple lists may start empty.
+
+With either value prop, give each option an explicit unique string value and omit option-level `selected`. Keep matches for live and reset strings present on the server and client. You can add and reorder options. When removing a choice, update the live model with the options. Remount if you remove a reset choice or need a new baseline.
+
+With only `defaultValue` the browser owns edits. A defined one-way `value` applies initially and when it changes. Edits and resets stay visible until a changed input arrives. Setting an unbound input to `undefined` releases the current selection. Keep two-way bindings defined throughout.
+
+An explicit `defaultValue` wins on reset, including `''`, `null` in a larger single list or `[]` in multiple mode. Later prop updates leave the original reset baseline intact. Reset buttons and `form.reset()` use the current form owner. Read the synchronized binding after the native default action and deferred update. A newer edit or observable parent change wins. Assigning the same string while Svelte still holds it leaves the reset in effect. Canceled and synthetic resets have no effect. Parent writes and resets generate no input or change events.
+
+Server HTML marks the initial live options as selected. With `value="pro" defaultValue="basic"`, reset before hydration restores Pro. In-place hydration preserves early edits, adopts them into bindings and installs Basic as the reset default. Standard Svelte compilation suffices. Local JavaScript tracks prop and option changes, hydration and form resets.
+
+Tab moves between controls. The browser provides arrows, type-ahead, the picker, indicator and multiple-selection gestures. In Chromium 156.0.8078.79 on Linux, Ctrl-click extended multiple selection and retained an already selected single-list option. The tests exercised single-list clearing through a parent write and DOM deselection with synthetic change. Native clearing gestures on other platforms, picker shortcuts, screen readers, zoom and OS contrast modes still need manual verification.
+
+Scoped styles use the shared surface, border, focus, disabled and danger tokens. Override them with a class or local tokens. Native validity works independently of `:user-invalid` support. For application errors, set `aria-invalid="true"` and connect visible instructions or error text with `aria-describedby`. Your application owns submission and validation timing.
+
+### Examples
+
+#### Compact choice and a native default
+
+```svelte
+<script lang="ts">
+  import { Select } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+
+  let plan = $state('pro');
+</script>
+
+<form method="get">
+  <label>Plan
+    <Select name="plan" required bind:value={plan} defaultValue="basic">
+      <option value="">Choose a plan</option>
+      <option value="basic">Basic</option>
+      <option value="pro">Pro</option>
+      <option value="legacy" disabled>Legacy</option>
+    </Select>
+  </label>
+  <label>Billing
+    <Select name="billing">
+      <option>Monthly</option>
+      <option selected>Annual</option>
+    </Select>
+  </label>
+  <button type="submit">Apply</button>
+  <button type="reset">Restore defaults</button>
+</form>
+```
+
+#### Nullable single list
+
+```svelte
+<script lang="ts">
+  import { Select } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+
+  const id = $props.id();
+  let region = $state<string | null>(null);
+</script>
+
+<form method="get">
+  <label for={id}>Region</label>
+  <Select {id} name="region" size={3} required bind:value={region}>
+    <option value="">Any region</option>
+    <option value="east">East</option>
+    <option value="west">West</option>
+  </Select>
+  <button type="button" onclick={() => (region = null)}>Clear selection</button>
+  <button type="submit">Search</button>
+  <button type="reset">Reset</button>
+</form>
+```
+
+#### Multiple choices
+
+```svelte
+<script lang="ts">
+  import { Select } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+
+  let topics = $state<string[]>([]);
+  let submitted = $state<string[]>([]);
+</script>
+
+<form onsubmit={(event) => {
+  event.preventDefault();
+  submitted = new FormData(event.currentTarget).getAll('topic').map(String);
+}}>
+  <label>Topics
+    <Select name="topic" multiple bind:value={topics}>
+      <optgroup label="News">
+        <option value="events">Events</option>
+        <option value="jobs">Jobs</option>
+      </optgroup>
+    </Select>
+  </label>
+  <button type="submit">Preview</button>
+  <button type="reset">Clear choices</button>
+  <output>{submitted.join(', ')}</output>
+</form>
+```

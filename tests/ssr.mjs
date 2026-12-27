@@ -143,6 +143,21 @@ try {
     assert.ok(markup, `SSR markup must contain details #${id}`);
     return markup;
   };
+  const selectTags = firstRender.body.match(/<select\b[^>]*>/g);
+  assert.equal(selectTags.length, 76);
+  for (const tag of selectTags) assert.doesNotMatch(tag, /\s(?:value|defaultvalue)=/i);
+  const selectedFlags = (id) => {
+    const start = firstRender.body.indexOf(`id="ssr-select-${id}"`);
+    assert.ok(start > 0);
+    return [...firstRender.body.slice(start, firstRender.body.indexOf('</select>', start))
+      .matchAll(/<option\b[^>]*>/g)].map(([tag]) => /\sselected\b/.test(tag));
+  };
+  assert.deepEqual(selectedFlags('plan'), [false, true]);
+  assert.deepEqual(selectedFlags('null'), [false, false]);
+  assert.deepEqual(selectedFlags('many'), [true, true]);
+  assert.deepEqual(selectedFlags('default'), [false, true]);
+  assert.deepEqual(selectedFlags('native'), [false, true]);
+
   const disclosureNames = [
     ['absent', null], ['undefined', null], ['null', null], ['empty', null], ['faq', 'faq'],
     ['upper', 'FAQ'], ['padded', ' faq '], ['space', ' '], ['spaces', '  ']
@@ -204,6 +219,8 @@ try {
       helpHide: document.getElementById('ssr-help-hide'),
       panel: document.getElementById('ssr-panel'),
       panelText: document.getElementById('ssr-panel-text'),
+      selects: Object.fromEntries([...document.querySelectorAll('#ssr-selects select')]
+        .map((node) => [node.id, [node, ...node.options]])),
       disclosures: Object.fromEntries([...document.querySelectorAll('#ssr-disclosures details')]
         .map((node) => [node.id, [node, ...node.children]]))
     };
@@ -404,6 +421,8 @@ try {
   assert.deepEqual(await parsedDialogState(), [false, false, true, false, '', 'user', '', 'BODY', '0']);
   await hydrateNow();
   await assertHydratedDialogNodes();
+  assert.deepEqual(await evaluate(`[document.getElementById('ssr-select-null').selectedIndex,
+    JSON.parse(document.getElementById('ssr-select-model').value).selectedNull]`), [-1, null]);
   assert.deepEqual(await parsedDialogState(), [false, false, true, false, null, 'user', null, 'BODY', '2']);
   assert.deepEqual(diagnostics, [], 'hydration produced unexpected warnings or errors');
 
@@ -825,6 +844,123 @@ try {
     console.log('SSR scenario passed: disclosure: early toggle');
   } catch (error) {
     error.message = `[disclosure: early toggle] ${error.message}`;
+    throw error;
+  }
+
+  try {
+    await navigateBeforeHydration('early-select');
+    const node = (id) => `document.getElementById("ssr-select-${id}")`;
+    const model = `JSON.parse(${node('model')}.value)`;
+    const selection = () => evaluate(`[${['plan','list','null','many','default','native'].map(node)}]
+      .map(n => [n.selectedIndex, [...n.selectedOptions].map(o => o.value),
+        [...n.options].filter(o => o.defaultSelected).map(o => o.value)])`);
+    const initial = [[1, ['pro'], ['pro']], [2, ['pro'], ['pro']], [-1, [], []],
+      [0, ['basic','pro'], ['basic','pro']], [1, ['pro'], ['pro']], [1, ['Second'], ['Second']]];
+    const matrix = () => evaluate(`[...document.querySelectorAll('#ssr-selects select[id^="ssr-sel-"]')].map(n =>
+      [n.id, n.getAttribute('size'), n.selectedIndex, new FormData(n.form).getAll(n.name)])`);
+    const sizes = [null, null, null, '1', '2', '3', '1.5', '2.5', '0', '-1', 'NaN', 'Infinity'];
+    const expected = [];
+    for (const [i, size] of sizes.entries()) {
+      for (const mode of i === 7 ? ['native', 'one-way'] : ['native', 'one-way', 'bound']) {
+        const larger = ['2', '3', '2.5'].includes(size);
+        const index = mode !== 'native' ? 1 : larger ? -1 : 0;
+        for (const kind of ['size', 'native']) {
+          expected.push([`ssr-sel-${kind}-${i}-${mode}`, size, index, index < 0 ? [] : [index ? 'pro' : 'basic']]);
+        }
+      }
+    }
+    assert.deepEqual(await selection(), initial);
+    assert.deepEqual(await matrix(), expected);
+    assert.deepEqual(await evaluate(`[${node('null')}.size, ${node('plan')}.getAttribute('data-svelix-ssr'),
+      ${node('list')}.getAttribute('data-svelix-ssr'), ${node('list')}.getAttribute('data-svelix-ssr-x')]`), [3, '', 'user', '']);
+    const arrow = async (direction) => {
+      for (const type of ['keyDown', 'keyUp']) {
+        await send('Input.dispatchKeyEvent', { type, key: direction, code: direction, windowsVirtualKeyCode: direction === 'ArrowUp' ? 38 : 40 });
+      }
+    };
+    await evaluate(`${node('plan')}.focus()`);
+    await arrow('ArrowUp');
+    assert.equal(await evaluate(`${node('plan')}.value`), 'basic');
+    await evaluate(`${node('plan')}.form.reset()`);
+    assert.deepEqual(await selection(), initial);
+    await evaluate(`${node('null')}.focus()`);
+    await arrow('ArrowDown');
+    const earlyClear = async (control, index) => {
+      const { x, y } = await evaluate(`(() => {
+        const node = ${control};
+        const option = node.options[${index}];
+        window.__earlySelect = [];
+        for (const type of ['input', 'change', 'click']) {
+          node.addEventListener(type, event => window.__earlySelect.push([type, event.isTrusted]), { once: true });
+        }
+        option.scrollIntoView({ block: 'center' });
+        const rect = option.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      })()`);
+      for (const [type, buttons] of [['mousePressed', 1], ['mouseReleased', 0]]) {
+        await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1, modifiers: 2 });
+      }
+      return evaluate(`[${control}.selectedIndex, window.__earlySelect]`);
+    };
+    const peer = "document.getElementById('ssr-sel-native-5-one-way')";
+    const [peerIndex, peerEvents] = await earlyClear(peer, 1);
+    const cleared = peerIndex === -1;
+    assert.deepEqual([peerIndex, peerEvents], cleared
+      ? [-1, [['input', true], ['change', true], ['click', true]]] : [1, [['click', true]]]);
+    await evaluate(`${peer}.selectedIndex = 1`);
+    assert.deepEqual(await earlyClear(node('list'), 2), [cleared ? -1 : 2, peerEvents]);
+    if (!cleared) {
+      console.log('SSR native Ctrl-click retained selection. Clearing selectedIndex before hydration.');
+      await evaluate(`${node('list')}.selectedIndex = -1`);
+    }
+    assert.deepEqual(await evaluate(`[${node('list')}.selectedIndex, ${node('null')}.value, document.activeElement.id]`),
+      [-1, 'basic', 'ssr-select-list']);
+    await hydrateNow();
+    assert.equal(await evaluate(`Object.entries(window.__ssrSnapshot.selects).every(([id, [node, ...options]]) =>
+      document.getElementById(id) === node && options.length === node.options.length &&
+      options.every((o, i) => o === node.options[i]))`), true);
+    assert.equal(await evaluate('document.activeElement.id'), 'ssr-select-list');
+    assert.deepEqual(await matrix(), expected);
+    await evaluate(`document.querySelectorAll('select[id^="ssr-sel-native-"][id$="-one-way"]').forEach(node => {
+      node.options[0].defaultSelected = true;
+      node.options[1].defaultSelected = false;
+      node.value = 'pro';
+    })`);
+    assert.deepEqual(await selection(), [[1, ['pro'], ['basic']], [-1, [], ['pro']], [0, ['basic'], []],
+      [0, ['basic','pro'], ['basic']], ...initial.slice(4)]);
+    assert.deepEqual(await evaluate(`[${model}.selectedPlan, ${model}.selectedList, ${model}.selectedNull,
+      ${model}.selectedMany, ${model}.selectEvents, JSON.parse(${node('list')}.dataset.capturedSelect)]`),
+    ['pro', null, 'basic', ['pro', 'basic'], [], [-1, false]]);
+    const markers = () => evaluate(`[...document.querySelectorAll('#ssr-selects select')].flatMap(n =>
+      [...n.attributes].filter(a => a.name.startsWith('data-svelix-ssr')).map(a => [n.id, a.name, a.value]))`);
+    const caller = ['ssr-select-list', 'data-svelix-ssr', 'user'];
+    assert.deepEqual(await markers(), [caller]);
+    for (let i = 0; i < 3; i++) {
+      await evaluate(`${node('new')}.click()`);
+      if (i === 1) continue;
+      assert.deepEqual(await markers(), [caller, ['ssr-select-fresh', 'data-svelix-ssr', 'user']]);
+      assert.deepEqual(await evaluate(`JSON.parse(${node('fresh')}.dataset.capturedSelect)`), [1, false]);
+    }
+    await evaluate(`${node('plan')}.focus()`);
+    await arrow('ArrowUp');
+    assert.deepEqual(await evaluate(`[${model}.selectedPlan, ${model}.selectEvents]`),
+      ['basic', ['ssr-select-plan:input', 'ssr-select-plan:change']]);
+    await arrow('ArrowDown');
+    await evaluate(`${node('plan')}.form.reset()`);
+    await waitFor('select reset', `${model}.selectedPlan === 'basic' && ${model}.selectedNull === null`);
+    assert.deepEqual(await evaluate(`[${model}.selectedList, ${model}.selectedMany]`), ['pro', ['basic']]);
+    assert.deepEqual(await selection(), [[0, ['basic'], ['basic']], initial[1], initial[2],
+      [0, ['basic'], ['basic']], ...initial.slice(4)]);
+    const basicRows = (modes) => expected.map(row => modes.some(mode => row[0].endsWith(mode))
+      ? [row[0], row[1], 0, ['basic']] : row);
+    assert.deepEqual(await matrix(), basicRows(['one-way']));
+    await evaluate("document.getElementById('ssr-sel-size-write').click()");
+    await evaluate(`document.querySelectorAll('select[id^="ssr-sel-native-"][id$="-bound"]')
+      .forEach(node => { node.value = 'basic'; })`);
+    assert.deepEqual(await matrix(), basicRows(['one-way', 'bound']));
+    console.log('SSR scenario passed: select: hydration');
+  } catch (error) {
+    error.message = `[select: hydration] ${error.message}`;
     throw error;
   }
 

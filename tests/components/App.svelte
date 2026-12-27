@@ -10,6 +10,7 @@
     Popover,
     Radio,
     RadioGroup,
+    Select,
     Separator
   } from '../../src/lib/index.js';
 
@@ -264,6 +265,51 @@
       disclosureCleanups += 1;
     };
   };
+
+  const sizes = [{}, { size: undefined }, { size: null }, { size: 1 }, { size: 2 }, { size: 3 },
+    { size: 1.5 }, { size: 2.5 }, { size: 0 }, { size: -1 }, { size: NaN }, { size: Infinity }];
+  let compactSizes = $state(sizes.map(() => 'pro'));
+  let largerSizes = $state<(string | null)[]>(sizes.map(() => 'pro'));
+  let sizeInput = $state('pro');
+
+  let selectPlan = $state('pro');
+  let selectList = $state<string | null>('pro');
+  let selectNoEmpty = $state<string | null>('pro');
+  let selectConfig = $state<{ value?: string; title: string }>({ value: 'pro', title: 'First' });
+  let multiInput = $state<string[] | undefined>(['pro']);
+  const original = ['c'];
+  let selectMany = $state.raw(original);
+  let previousMany = $state.raw<string[]>();
+  let defaults = $state(['b', 'a']);
+  let choices = $state(['a', 'b', 'c']);
+  let owner = $state('sel-owner-a');
+  let showSelect = $state(true);
+  let baseline = $state('basic');
+  let otherPlan = $state('pro');
+  let race = $state('Edited');
+  let raceMany = $state(['Edited']);
+  let cleanups = $state(0);
+  let selectedNode = $state<HTMLSelectElement>();
+  let selectEvents = $state<unknown[]>([]);
+  let submitted = $state<[string, FormDataEntryValue][]>([]);
+  const nativeSelectEvents = new WeakSet<Event>();
+  const captureSelect: Attachment<HTMLSelectElement> = (node) => {
+    selectedNode = node;
+    const observe = (event: Event) => nativeSelectEvents.add(event);
+    for (const type of ['input', 'change', 'invalid']) node.addEventListener(type, observe, true);
+    return () => {
+      for (const type of ['input', 'change', 'invalid']) node.removeEventListener(type, observe, true);
+      selectedNode = undefined;
+      cleanups++;
+    };
+  };
+
+  function logSelect(event: Event & { currentTarget: HTMLSelectElement }) {
+    const node = event.currentTarget;
+    if (event.type === 'invalid') event.preventDefault();
+    selectEvents.push([node.id, event.type, node.value, node.selectedIndex, event.isTrusted,
+      event.target === node, nativeSelectEvents.has(event), event.defaultPrevented]);
+  }
 </script>
 
 <section data-svelix-theme="light">
@@ -1217,7 +1263,195 @@
   </section>
 </div>
 
+<div id="sel-examples" hidden>
+  {#snippet prices()}
+    <option value="basic">Basic</option>
+    <option value="pro">Pro</option>
+  {/snippet}
+
+  {#snippet plans()}
+    <option value="">Choose a plan</option>
+    <option value="basic">Basic</option>
+    <option value="retired" disabled>Retired</option>
+    <option value="pro">Pro</option>
+  {/snippet}
+
+  <form id="sel-owner-a" onsubmit={(event) => {
+    event.preventDefault();
+    submitted = [...new FormData(event.currentTarget, event.submitter)];
+  }}>
+    <button type="button" id="sel-focus">Start</button>
+    <Select id="sel-disabled" name="disabled" disabled required {...{ autofocus: true }}>{@render plans()}</Select>
+    <fieldset disabled>
+      <Select id="sel-fieldset" name="fieldset" required>{@render plans()}</Select>
+    </fieldset>
+    <label for="sel-plan">Billing plan</label>
+    <p id="sel-help">Select a billing plan.</p>
+    <p id="sel-error">A plan is required.</p>
+    <button id="sel-reset" type="reset">Reset plan</button>
+    <button id="sel-submit" name="action" value="save" type="submit">Save</button>
+    <Select name=""><option>Unnamed</option></Select>
+    <Select><option>Anonymous</option></Select>
+  </form>
+  <form id="sel-owner-b">
+    <Select id="sel-other" name="other" bind:value={otherPlan} defaultValue="basic">{@render plans()}</Select>
+  </form>
+  <button id="sel-start" type="button">Before plan</button>
+  {#if showSelect}
+    <Select id="sel-plan" form={owner} class="plan" style="--example: yes" data-field="plan"
+      autocomplete="off" name="plan" required aria-describedby="sel-help sel-error"
+      bind:value={selectPlan} defaultValue={baseline} oninput={logSelect} onchange={logSelect}
+      oninvalid={logSelect} {@attach captureSelect}>{@render plans()}</Select>
+  {/if}
+
+  <form id="sel-lists">
+    <label>Available plans
+      <Select id="sel-list" name="list" size={3} required bind:value={selectList} defaultValue={null}
+        oninput={logSelect} onchange={logSelect}>{@render plans()}</Select>
+    </label>
+    <Select id="sel-no-empty" name="noEmpty" size={3} required bind:value={selectNoEmpty}
+      oninput={logSelect} onchange={logSelect}>{@render prices()}</Select>
+    <select id="sel-plain-list" name="plain" size="3" required>
+      <option value="">Choose a plan</option><option value="pro" selected>Pro</option>
+    </select>
+    <label>Extras
+      {#key choices.includes('a')}
+        <Select id="sel-many" name="many" size={8} multiple bind:value={selectMany} defaultValue={defaults}>
+          <optgroup label="Extras">
+            {#each choices as choice (choice)}
+              <option value={choice}>{choice}</option>
+            {/each}
+            <option value="disabled" disabled>Unavailable</option>
+          </optgroup>
+          <optgroup label="Retired" disabled><option value="old">Old</option></optgroup>
+        </Select>
+      {/key}
+    </label>
+  </form>
+  <form id="sel-ownership">
+    <Select id="sel-empty" required />
+    <Select id="sel-auto" multiple={false} value={undefined}><option disabled>Skip</option><option>First</option></Select>
+    <Select id="sel-selected" multiple={null}><option>First</option><option selected>Second</option></Select>
+    <Select id="sel-unset-list" size={2}>{@render prices()}</Select>
+    <Select id="sel-unset-many" multiple>{@render prices()}</Select>
+    <Select id="sel-required" required oninvalid={logSelect}>{@render plans()}</Select>
+    <Select id="sel-default" name="default" defaultValue="pro">{@render plans()}</Select>
+    <Select id="sel-default-list" name="defaults" size={3} defaultValue="pro">{@render plans()}</Select>
+    <Select id="sel-default-many" name="defaultMany" multiple defaultValue={['pro']}>{@render plans()}</Select>
+    <Select id="sel-single-input" name="one" {...selectConfig} defaultValue="">{@render plans()}</Select>
+    <Select id="sel-list-input" name="two" size={3} {...selectConfig} defaultValue={null}>{@render plans()}</Select>
+    <Select id="sel-many-input" name="three" size={4} multiple value={multiInput} defaultValue={[]}>
+      {@render plans()}
+    </Select>
+    <select id="sel-plain-many" name="plain" multiple><option>First</option></select>
+  </form>
+
+  <form id="sel-races">
+    <Select id="sel-race" name="race" bind:value={race} defaultValue="Original">
+      <option value="Original">Original</option>
+      <option value="Revised">Revised</option>
+      <option value="Edited">Edited</option>
+    </Select>
+    <Select id="sel-race-many" multiple name="extras" bind:value={raceMany} defaultValue={[]}>
+      <option value="Edited">Edited</option><option value="Revised">Revised</option>
+    </Select>
+  </form>
+
+  <button type="button" id="sel-update" onclick={() => {
+    selectConfig = { ...selectConfig, title: 'Updated' };
+    baseline = 'pro';
+  }}>Update defaults</button>
+  <button type="button" id="sel-release" onclick={() => {
+    selectConfig.value = undefined;
+    multiInput = undefined;
+  }}>Release</button>
+  <button type="button" id="sel-write" onclick={() => {
+    selectConfig.value = 'basic';
+    multiInput = ['basic'];
+    selectPlan = 'basic';
+    selectList = selectNoEmpty = 'basic';
+  }}>Choose Basic</button>
+  <button type="button" id="sel-remember" onclick={() => (previousMany = selectMany)}>Remember selection</button>
+  <button type="button" id="sel-clear" onclick={() => {
+    selectList = selectNoEmpty = null;
+    selectMany = [];
+  }}>Clear lists</button>
+  <button type="button" id="sel-edit" onclick={() => {
+    otherPlan = selectPlan = 'pro';
+    race = 'Edited';
+    raceMany = ['Edited'];
+  }}>Edit</button>
+  <button type="button" id="sel-revise" onclick={() => {
+    race = 'Revised';
+    raceMany.push('Revised');
+  }}>Revise</button>
+  <button type="button" id="sel-move" onclick={() => (owner = 'sel-owner-b')}>Change owner</button>
+  <button type="button" id="sel-toggle" onclick={() => (showSelect = !showSelect)}>Toggle plan</button>
+  <button type="button" id="sel-disabled-values" onclick={() => (selectMany = ['disabled', 'c', 'old'])}>Select disabled</button>
+  <button type="button" id="sel-reorder" onclick={() => {
+    choices = ['c', 'b', 'd', 'a'];
+    defaults.splice(0, 2, 'c');
+  }}>Change extras</button>
+  <button type="button" id="sel-remove" onclick={() => {
+    choices = ['b', 'c'];
+    selectMany = ['b'];
+  }}>Replace extras</button>
+  <output id="sel-model" hidden>{JSON.stringify({
+    selectPlan, selectList, selectNoEmpty, selectMany, original, selectConfig, input: selectConfig.value,
+    multiInput, otherPlan, race, raceMany, submitted, selectEvents, cleanups, attached: selectedNode?.id,
+    compactSizes, largerSizes, sizeInput, freshArray: selectMany !== previousMany
+  }, (_, value) => value === undefined ? 'undefined' : value)}</output>
+
+  <Select id="sel-light" />
+  <section data-svelix-theme="dark">
+    <Select id="sel-dark" />
+    <section data-svelix-theme="light"><Select id="sel-nested" /></section>
+    <Select id="sel-token" style="--svelix-background: rgb(124 58 237)" />
+    <Select id="sel-class" class="consumer-select" />
+    <select id="sel-host"></select>
+  </section>
+  <form id="sel-sizes">
+    {#snippet peerPrices(preselected: boolean)}
+      <option value="basic">Basic</option>
+      {#if preselected}
+        <option value="pro" selected>Pro</option>
+      {:else}
+        <option value="pro">Pro</option>
+      {/if}
+    {/snippet}
+
+    {#each sizes as attrs, i (i)}
+      {@const nativeSize: Record<string, string> = attrs.size == null ? {} : { size: String(attrs.size) }}
+      {#each ['native', 'one-way', 'bound'] as mode (mode)}
+        {#if i !== 7 || mode !== 'bound'}
+          {@const id = `sel-size-${i}-${mode}`}
+          {@const peer = `sel-native-${i}-${mode}`}
+          {#if mode === 'native'}
+            <Select {id} name={id} {...attrs}>{@render prices()}</Select>
+          {:else if mode === 'one-way'}
+            <Select {id} name={id} {...attrs} value={sizeInput} defaultValue="basic">{@render prices()}</Select>
+          {:else if attrs.size === 2 || attrs.size === 3}
+            <Select {id} name={id} size={attrs.size} bind:value={largerSizes[i]}>{@render prices()}</Select>
+          {:else}
+            <Select {id} name={id} {...attrs} bind:value={compactSizes[i]}>{@render prices()}</Select>
+          {/if}
+          <select id={peer} name={peer} {...nativeSize}>{@render peerPrices(mode !== 'native')}</select>
+        {/if}
+      {/each}
+    {/each}
+    <button type="button" id="sel-size-write" onclick={() => {
+      sizeInput = 'basic';
+      compactSizes.fill('basic');
+      largerSizes.fill('basic');
+    }}>Choose Basic</button>
+  </form>
+</div>
+
 <style>
+  :global(.consumer-select) {
+    background-color: rgb(4 120 87);
+  }
+
   :global(.consumer-disclosure) {
     background-color: rgb(4 120 87);
   }

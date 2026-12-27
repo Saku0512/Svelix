@@ -11,6 +11,7 @@
     Popover,
     Radio,
     RadioGroup,
+    Select,
     Separator
   } from '@saku0512/svlix';
   import '@saku0512/svlix/styles.css';
@@ -67,6 +68,25 @@
   onMount(() => {
     document.body.dataset.hydrated = 'true';
   });
+
+  let selectedPlan = $state('pro');
+  let selectedList = $state<string | null>('pro');
+  let selectedNull = $state<string | null>(null);
+  let selectedMany = $state(['pro', 'basic']);
+  let mountedSelect = $state(false);
+  let selectEvents = $state<string[]>([]);
+  const captureSelect: Attachment<HTMLSelectElement> = (node) => {
+    node.dataset.capturedSelect = JSON.stringify([node.selectedIndex, node.hasAttribute('data-svelix-ssr-x')]);
+    return () => { delete node.dataset.capturedSelect; };
+  };
+  function logSelect(event: Event & { currentTarget: HTMLSelectElement }) {
+    selectEvents.push(event.currentTarget.id + ':' + event.type);
+  }
+  const sizes = [{}, { size: undefined }, { size: null }, { size: 1 }, { size: 2 }, { size: 3 },
+    { size: 1.5 }, { size: 2.5 }, { size: 0 }, { size: -1 }, { size: NaN }, { size: Infinity }];
+  let compactSizes = $state(sizes.map(() => 'pro'));
+  let largerSizes = $state<(string | null)[]>(sizes.map(() => 'pro'));
+  let sizeInput = $state('pro');
 </script>
 
 <main data-svelix-theme="light">
@@ -198,4 +218,66 @@
     <output id="ssr-disc-model" hidden>{JSON.stringify([faqOpen, peerOpen])}</output>
     <output id="ssr-disc-events" hidden>{JSON.stringify(disclosureEvents)}</output>
   </section>
+
+  <form id="ssr-selects">
+    <label for="ssr-select-plan">Plan</label>
+    <Select id="ssr-select-plan" name="plan" bind:value={selectedPlan} defaultValue="basic"
+      oninput={logSelect} onchange={logSelect} {@attach captureSelect}>{@render prices()}</Select>
+    <Select id="ssr-select-list" name="list" size={3} bind:value={selectedList} data-svelix-ssr="user"
+      data-update={mountedSelect} oninput={logSelect} onchange={logSelect} {@attach captureSelect}>
+      <option value="">None</option>{@render prices()}
+    </Select>
+    <Select id="ssr-select-null" name="empty" size={3} bind:value={selectedNull}
+      oninput={logSelect} onchange={logSelect}>{@render prices()}</Select>
+    <Select id="ssr-select-many" name="many" multiple bind:value={selectedMany} defaultValue={['basic']}
+      oninput={logSelect} onchange={logSelect}>{@render prices()}</Select>
+    <Select id="ssr-select-default" defaultValue="pro">{@render prices()}</Select>
+    <Select id="ssr-select-native"><option>First</option><option selected>Second</option></Select>
+    <button type="button" id="ssr-select-new" onclick={() => (mountedSelect = !mountedSelect)}>Toggle new</button>
+    {#if mountedSelect}
+      <Select id="ssr-select-fresh" size={3} value="pro" defaultValue={null} data-svelix-ssr="user"
+        {@attach captureSelect}>{@render prices()}</Select>
+    {/if}
+    <output id="ssr-select-model" hidden>{JSON.stringify({
+      selectedPlan, selectedList, selectedNull, selectedMany, selectEvents, compactSizes, largerSizes, sizeInput
+    }, (_, value) => value === undefined ? 'undefined' : value)}</output>
+    {#snippet prices()}
+      <option value="basic">Basic</option>
+      <option value="pro">Pro</option>
+    {/snippet}
+
+    {#snippet peerPrices(preselected: boolean)}
+      <option value="basic">Basic</option>
+      {#if preselected}
+        <option value="pro" selected>Pro</option>
+      {:else}
+        <option value="pro">Pro</option>
+      {/if}
+    {/snippet}
+
+    {#each sizes as attrs, i (i)}
+      {@const nativeSize: Record<string, string> = attrs.size == null ? {} : { size: String(attrs.size) }}
+      {#each ['native', 'one-way', 'bound'] as mode (mode)}
+        {#if i !== 7 || mode !== 'bound'}
+          {@const id = `ssr-sel-size-${i}-${mode}`}
+          {@const peer = `ssr-sel-native-${i}-${mode}`}
+          {#if mode === 'native'}
+            <Select {id} name={id} {...attrs}>{@render prices()}</Select>
+          {:else if mode === 'one-way'}
+            <Select {id} name={id} {...attrs} value={sizeInput} defaultValue="basic">{@render prices()}</Select>
+          {:else if attrs.size === 2 || attrs.size === 3}
+            <Select {id} name={id} size={attrs.size} bind:value={largerSizes[i]}>{@render prices()}</Select>
+          {:else}
+            <Select {id} name={id} {...attrs} bind:value={compactSizes[i]}>{@render prices()}</Select>
+          {/if}
+          <select id={peer} name={peer} {...nativeSize}>{@render peerPrices(mode !== 'native')}</select>
+        {/if}
+      {/each}
+    {/each}
+    <button type="button" id="ssr-sel-size-write" onclick={() => {
+      sizeInput = 'basic';
+      compactSizes.fill('basic');
+      largerSizes.fill('basic');
+    }}>Choose Basic</button>
+  </form>
 </main>

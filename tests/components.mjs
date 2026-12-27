@@ -3082,6 +3082,391 @@ try {
   });
   console.log('Disclosure cases passed: summary navigation, state ownership, unchanged one-way config, exact names, collapsed controls, scope.');
 
+  const sel = (name) => `document.getElementById("sel-${name}")`;
+  const selectModel = () => evaluate(`JSON.parse(${sel('model')}.value)`);
+  const selectAction = (name) => invokeFixtureControl('sel-' + name);
+  const afterSelectReset = async (form) => {
+    await evaluate(`${form ? sel(form) + '.reset();' : ''} new Promise(resolve => setTimeout(resolve, 0))`);
+  };
+  const selectState = (...names) => evaluate(`[${names.map(sel).join(', ')}].map(node => [
+    node.selectedIndex, node.value, [...node.selectedOptions].map(option => option.value),
+    node.validity.valid, new FormData(node.form).getAll(node.name)
+  ])`);
+  const chooseOption = async (name, index, ctrl = false) => {
+    const { x, y } = await evaluate(`(() => {
+      const option = ${sel(name)}.options[${index}];
+      option.scrollIntoView({ block: 'center' });
+      const rect = option.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    for (const [type, buttons] of [['mousePressed', 1], ['mouseReleased', 0]]) {
+      await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1, modifiers: ctrl ? 2 : 0 });
+    }
+  };
+  const selectKey = async (name, direction) => {
+    await evaluate(`${sel(name)}.focus()`);
+    await key(direction, direction, direction === 'ArrowUp' ? 38 : 40);
+  };
+  const selection = (index, value, valid = true) => [index, value, [value], valid, [value]];
+  const absent = (valid = true) => [-1, '', [], valid, []];
+
+  await evaluate(`${sel('examples')}.hidden = false`);
+  await runCase('select: ownership', async () => {
+    assert.deepEqual(await evaluate(`[${['empty', 'auto', 'selected', 'unset-list', 'unset-many', 'required', 'plain-many']
+      .map(sel).join(', ')}].map(node => [node.multiple, node.selectedIndex, node.value, node.validity.valid])`),
+    [[false, -1, '', false], [false, 1, 'First', true], [false, 1, 'Second', true],
+      [false, -1, '', true], [true, -1, '', true], [false, 0, '', false], [true, -1, '', true]]);
+    const fields = ['default', 'default-list', 'default-many', 'single-input', 'list-input', 'many-input'];
+    const pro = selection(3, 'pro');
+    const basic = selection(1, 'basic');
+    assert.deepEqual(await selectState(...fields), fields.map(() => pro));
+    await selectKey('selected', 'ArrowUp');
+    for (const name of fields) {
+      if (name.includes('many')) await chooseOption(name, 1);
+      else await selectKey(name, 'ArrowUp');
+    }
+    await selectAction('update');
+    assert.deepEqual(await selectState(...fields), fields.map(() => basic));
+    const inputs = async () => {
+      const { input, multiInput } = await selectModel();
+      return [input, multiInput];
+    };
+    assert.deepEqual(await inputs(), ['pro', ['pro']]);
+    await afterSelectReset('ownership');
+    assert.equal(await evaluate(`${sel('selected')}.value`), 'Second');
+    assert.deepEqual(await selectState(...fields), [pro, pro, pro, selection(0, ''), absent(), absent()]);
+    assert.deepEqual(await inputs(), ['pro', ['pro']]);
+    await selectAction('release');
+    assert.deepEqual(await inputs(), ['undefined', 'undefined']);
+    const oneWay = fields.slice(3);
+    assert.deepEqual(await selectState(...oneWay), [selection(0, ''), absent(), absent()]);
+    await selectKey('single-input', 'ArrowDown');
+    await chooseOption('list-input', 3);
+    await chooseOption('many-input', 3);
+    assert.deepEqual(await selectState(...oneWay), [basic, pro, pro]);
+    await selectAction('write');
+    assert.deepEqual(await selectState(...oneWay), [basic, basic, basic]);
+    assert.deepEqual(await inputs(), ['basic', ['basic']]);
+    await selectAction('submit');
+    assert.deepEqual((await selectModel()).submitted, [['action', 'save'], ['plan', 'basic']]);
+  });
+
+  // Some Chromium builds leave a single list selected on Ctrl-click. Require
+  // native parity first, then test change handling separately on those builds.
+  const clearByGesture = async (name, index, supported) => {
+    const node = sel(name);
+    await evaluate(`(() => {
+      const node = ${node};
+      window.__selectGesture = [];
+      for (const type of ['input', 'change', 'click']) {
+        node.addEventListener(type, event => window.__selectGesture.push([type, event.isTrusted, event.ctrlKey ?? null]),
+          { signal: (window.__gestureAbort ??= new AbortController()).signal });
+      }
+    })()`);
+    await chooseOption(name, index, true);
+    const [selectedIndex, events] = await evaluate(`window.__gestureAbort.abort(); delete window.__gestureAbort;
+      [${node}.selectedIndex, window.__selectGesture]`);
+    const cleared = supported ?? selectedIndex === -1;
+    assert.equal(selectedIndex, cleared ? -1 : index, name);
+    assert.deepEqual(events, cleared
+      ? [['input', true, null], ['change', true, null], ['click', true, true]]
+      : [['click', true, true]], name);
+    if (!cleared) {
+      await evaluate(`${node}.selectedIndex = -1;
+        ${node}.dispatchEvent(new Event('change', { bubbles: true }))`);
+    }
+    return cleared;
+  };
+
+  await runCase('select: size matrix', async () => {
+    const sizes = [null, null, null, '1', '2', '3', '1.5', '2.5', '0', '-1', 'NaN', 'Infinity'];
+    // Give each native one-way peer the same distinct reset default as its Select.
+    await evaluate(`${sel('sizes')}.querySelectorAll('select[id^="sel-native-"][id$="-one-way"]').forEach(node => {
+      node.options[0].defaultSelected = true;
+      node.options[1].defaultSelected = false;
+      node.value = 'pro';
+    })`);
+    await evaluate(`window.__sizeChanges = {};
+      ${sel('sizes')}.addEventListener('change', event => {
+        window.__sizeChanges[event.target.id] = [event.target.selectedIndex, event.isTrusted];
+      })`);
+    const pairs = [];
+    for (const [i, size] of sizes.entries()) {
+      const larger = ['2', '3', '2.5'].includes(size);
+      for (const mode of i === 7 ? ['native', 'one-way'] : ['native', 'one-way', 'bound']) {
+        const pair = [`size-${i}-${mode}`, `native-${i}-${mode}`];
+        pairs.push({ pair, i, mode, larger });
+        assert.deepEqual(await evaluate(`[${pair.map(sel)}].map(node => node.getAttribute('size'))`), [size, size], pair[0]);
+        const initial = mode !== 'native' ? selection(1, 'pro') : larger ? absent() : selection(0, 'basic');
+        assert.deepEqual(await selectState(...pair), [initial, initial], pair[0]);
+        let trusted = true;
+        if (larger) {
+          if (mode === 'native') for (const name of pair) await chooseOption(name, 1);
+          trusted = await clearByGesture(pair[1], 1);
+          await clearByGesture(pair[0], 1, trusted);
+        } else {
+          for (const name of pair) await selectKey(name, mode === 'native' ? 'ArrowDown' : 'ArrowUp');
+        }
+        const edited = larger ? absent() : mode === 'native' ? selection(1, 'pro') : selection(0, 'basic');
+        assert.deepEqual(await selectState(...pair), [edited, edited], pair[0]);
+        assert.deepEqual(await evaluate(`[${pair.map(sel)}].map(node => window.__sizeChanges[node.id])`),
+          [[edited[0], trusted], [edited[0], trusted]], pair[0]);
+        const model = await selectModel();
+        assert.equal(model.sizeInput, 'pro');
+        if (mode === 'bound') assert.equal(larger ? model.largerSizes[i] : model.compactSizes[i], larger ? null : 'basic');
+      }
+    }
+    await selectAction('write');
+    assert.deepEqual(await selectState('size-7-native', 'size-7-one-way'), [absent(), absent()]);
+    await afterSelectReset('sizes');
+    const model = await selectModel();
+    for (const { pair, i, mode, larger } of pairs) {
+      const expected = mode === 'bound' ? selection(1, 'pro') : mode === 'native' && larger ? absent() : selection(0, 'basic');
+      assert.deepEqual(await selectState(...pair), [expected, expected], pair[0]);
+      if (mode === 'bound') assert.equal(larger ? model.largerSizes[i] : model.compactSizes[i], 'pro');
+    }
+    await selectAction('size-write');
+    for (const { pair, mode } of pairs) {
+      if (mode === 'native') continue;
+      await evaluate(`${sel(pair[1])}.value = 'basic'`);
+      assert.deepEqual(await selectState(...pair), [selection(0, 'basic'), selection(0, 'basic')]);
+    }
+  });
+
+  await runCase('select: empty versus absent', async () => {
+    await selectAction('write');
+    const lists = ['list', 'no-empty'];
+    const models = async () => {
+      const { selectList, selectNoEmpty } = await selectModel();
+      return [selectList, selectNoEmpty];
+    };
+    const events = (await selectModel()).selectEvents.length;
+    const trusted = await clearByGesture('plain-list', 1);
+    console.log(trusted ? 'Native single-list Ctrl-click clears selection.'
+      : 'Native single-list Ctrl-click retains selection. Testing DOM deselection with synthetic change.');
+    await clearByGesture('list', 1, trusted);
+    await clearByGesture('no-empty', 0, trusted);
+    assert.deepEqual(await selectState(...lists, 'plain-list'), [absent(false), absent(false), absent(false)]);
+    assert.deepEqual(await models(), [null, null]);
+    assert.deepEqual((await selectModel()).selectEvents.slice(events).map(row => row.slice(0, 5)),
+      lists.flatMap(name => (trusted ? ['input', 'change'] : ['change']).map(type => ['sel-' + name, type, '', -1, trusted])));
+    await chooseOption('list', 0);
+    assert.deepEqual(await selectState('list'), [selection(0, '')]);
+    assert.deepEqual(await models(), ['', null]);
+    await chooseOption('list', 3);
+    await chooseOption('no-empty', 1);
+    assert.deepEqual(await models(), ['pro', 'pro']);
+    const beforeClear = (await selectModel()).selectEvents;
+    await selectAction('clear');
+    assert.deepEqual(await selectState(...lists), [absent(false), absent(false)]);
+    assert.deepEqual(await models(), [null, null]);
+    await selectAction('write');
+    await afterSelectReset('lists');
+    assert.deepEqual(await selectState(...lists), [absent(false), selection(1, 'pro')]);
+    assert.deepEqual(await models(), [null, 'pro']);
+    assert.deepEqual(await evaluate(`[...${sel('list')}.options].map(o => o.defaultSelected)`), [false, false, false, false]);
+    assert.deepEqual((await selectModel()).selectEvents, beforeClear);
+  });
+
+  await runCase('select: option order', async () => {
+    const check = async (index, values, entries = values, parent = values) => {
+      assert.deepEqual(await selectState('many'), [[index, values[0] ?? '', values, true, entries]]);
+      const model = await selectModel();
+      assert.deepEqual(model.selectMany, parent);
+      assert.deepEqual(model.original, ['c']);
+    };
+    await selectAction('clear');
+    await check(-1, []);
+    await chooseOption('many', 2);
+    await check(2, ['c']);
+    await selectAction('remember');
+    await chooseOption('many', 0, true);
+    assert.equal((await selectModel()).freshArray, true);
+    await check(0, ['a', 'c']);
+    await selectAction('reorder');
+    await check(0, ['c', 'a'], ['c', 'a'], ['a', 'c']);
+    await selectAction('disabled-values');
+    await check(0, ['c', 'disabled', 'old'], ['c'], ['disabled', 'c', 'old']);
+    await afterSelectReset('lists');
+    await check(1, ['b', 'a']);
+    await selectAction('remember');
+    await afterSelectReset('lists');
+    assert.equal((await selectModel()).freshArray, true);
+    await selectAction('remove');
+    await check(0, ['b']);
+    await afterSelectReset('lists');
+    await check(1, ['c']);
+  });
+
+  await runCase('select: scope', async () => {
+    const node = sel('plan');
+    assert.deepEqual(await evaluate(`[${node}.tagName, ${node}.classList.contains('plan'),
+      ${node}.style.getPropertyValue('--example').trim(), ${node}.dataset.field, ${node}.form.id,
+      ${node}.autocomplete, ${node}.name, ${node}.required, ${node}.hasAttribute('data-svelix-ssr')]`),
+    ['SELECT', true, 'yes', 'plan', 'sel-owner-a', 'off', 'plan', true, false]);
+    assert.deepEqual(await evaluate(`[...${sel('owner-a')}.querySelectorAll('select')].map(n =>
+      [n.id, n.name, n.disabled, n.required, n.willValidate])`), [
+      ['sel-disabled', 'disabled', true, true, false], ['sel-fieldset', 'fieldset', false, true, false],
+      ['', '', false, false, true], ['', '', false, false, true]
+    ]);
+    assert.equal(await evaluate(`${sel('disabled')}.autofocus`), true);
+    const plan = await getAxNode('sel-plan');
+    assert.deepEqual([plan.role, plan.name, plan.description, plan.properties.focusable, plan.properties.expanded],
+      ['combobox', 'Billing plan', 'Select a billing plan. A plan is required.', true, false]);
+    const list = await getAxNode('sel-list');
+    assert.deepEqual([list.role, list.name, list.properties.required], ['listbox', 'Available plans', true]);
+    const many = await getAxNode('sel-many');
+    assert.deepEqual([many.role, many.name, many.properties.multiselectable], ['listbox', 'Extras', true]);
+    assert.equal((await getAxNode('sel-disabled')).properties.disabled, true);
+    await evaluate(`${sel('focus')}.focus()`);
+    await key('Tab', 'Tab', 9);
+    assert.equal(await evaluate('document.activeElement.id'), 'sel-reset');
+    const scopes = ['light', 'dark', 'nested', 'token', 'class'];
+    assert.deepEqual(await evaluate(`[${scopes.map(sel)}].map(n => getComputedStyle(n).backgroundColor)`),
+      ['rgb(255, 255, 255)', 'rgb(15, 23, 42)', 'rgb(255, 255, 255)', 'rgb(124, 58, 237)', 'rgb(4, 120, 87)']);
+    assert.deepEqual(await evaluate(`(() => {
+      const host = ${sel('host')};
+      const ref = host.parentElement.appendChild(document.createElement('select'));
+      const result = ['padding', 'border', 'backgroundColor'].map(key => getComputedStyle(host)[key] === getComputedStyle(ref)[key]);
+      ref.remove();
+      return [...result, getComputedStyle(${sel('disabled')}).backgroundColor, getComputedStyle(${sel('fieldset')}).color];
+    })()`), [true, true, true, 'rgb(241, 245, 249)', 'rgb(71, 85, 105)']);
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+    try {
+      await evaluate(`${sel('start')}.focus()`);
+      await key('Tab', 'Tab', 9);
+      assert.deepEqual(await evaluate(`[matchMedia('(forced-colors: active)').matches, document.activeElement === ${node},
+        ${node}.matches(':focus-visible'), ...['outlineStyle','outlineWidth','outlineOffset','borderStyle']
+          .map(key => getComputedStyle(${node})[key])]`), [true, true, true, 'solid', '2px', '2px', 'solid']);
+    } finally {
+      await send('Emulation.setEmulatedMedia', { features: [] });
+    }
+    const start = (await selectModel()).selectEvents.length;
+    await selectKey('plan', 'ArrowDown');
+    assert.equal((await selectModel()).selectPlan, 'pro', 'ArrowDown skipped a disabled choice');
+    await send('Input.dispatchKeyEvent', { type: 'char', text: 'b', key: 'b', code: 'KeyB' });
+    assert.equal((await selectModel()).selectPlan, 'basic');
+    await selectKey('plan', 'ArrowUp');
+    await selectAction('submit');
+    assert.deepEqual(await selectState('plan'), [selection(0, '', false)]);
+    assert.equal((await selectModel()).selectPlan, '');
+    const expected = [['pro', 3], ['basic', 1], ['', 0]].flatMap(([value, index]) =>
+      ['input', 'change'].map(type => ['sel-plan', type, value, index, true, true, true, false]));
+    assert.deepEqual((await selectModel()).selectEvents.slice(start),
+      [...expected, ['sel-plan', 'invalid', '', 0, true, true, true, true]]);
+    if (await evaluate("CSS.supports('selector(:user-invalid)')")) {
+      assert.deepEqual(await evaluate(`[${node}.matches(':user-invalid'), getComputedStyle(${node}).borderColor]`),
+        [true, 'rgb(185, 28, 28)']);
+    }
+    await selectAction('edit');
+    await evaluate(`${node}.setAttribute('aria-invalid', 'true')`);
+    assert.equal(await evaluate(`getComputedStyle(${node}).borderColor`), 'rgb(185, 28, 28)');
+    await evaluate(`${node}.removeAttribute('aria-invalid')`);
+    assert.equal((await selectModel()).attached, 'sel-plan');
+  });
+
+  await runCase('select: reset', async () => {
+    const node = sel('plan');
+    const form = sel('owner-a');
+    const events = (await selectModel()).selectEvents;
+    const check = async (value) => {
+      assert.deepEqual(await selectState('plan'), [selection(value === 'basic' ? 1 : 3, value)]);
+      const model = await selectModel();
+      assert.equal(model.selectPlan, value);
+      assert.deepEqual(model.selectEvents, events);
+    };
+    await evaluate(`${form}.addEventListener('reset', event => event.preventDefault(), { once: true })`);
+    await mouseClick('sel-reset');
+    await check('pro');
+    await evaluate(`${form}.dispatchEvent(new Event('reset', { bubbles: true, cancelable: true }))`);
+    await afterSelectReset();
+    await check('pro');
+    await mouseClick('sel-reset');
+    await check('basic');
+    await selectAction('edit');
+    await evaluate(`${sel('reset')}.focus()`);
+    await key('Enter', 'Enter', 13);
+    await afterSelectReset();
+    await check('basic');
+    assert.equal((await selectModel()).otherPlan, 'pro');
+    await selectAction('edit');
+    await evaluate(`${form}.reset(); ${sel('owner-b')}.reset()`);
+    await afterSelectReset();
+    await check('basic');
+    assert.equal((await selectModel()).otherPlan, 'basic');
+    await selectAction('edit');
+    await selectAction('move');
+    await afterSelectReset('owner-a');
+    await check('pro');
+    await afterSelectReset('owner-b');
+    await check('basic');
+    await selectAction('edit');
+    await evaluate(`window.__oldPlan = ${node}; ${sel('owner-b')}.reset(); ${sel('toggle')}.click()`);
+    await afterSelectReset();
+    await evaluate("window.__oldPlan.dispatchEvent(new Event('change'))");
+    const model = await selectModel();
+    assert.deepEqual([model.selectPlan, model.attached, model.cleanups, model.selectEvents], ['pro', 'undefined', 1, events]);
+    await selectAction('toggle');
+    assert.deepEqual(await evaluate(`[window.__oldPlan.isConnected, ${node}.hasAttribute('data-svelix-ssr'),
+      ${node}.form.reset === HTMLFormElement.prototype.reset, ${node}.form.id]`), [false, false, true, 'sel-owner-b']);
+    assert.equal((await selectModel()).attached, 'sel-plan');
+    await selectAction('write');
+    await afterSelectReset('owner-b');
+    await check('pro');
+  });
+
+  await runCase('select: reset race', async () => {
+    const form = sel('races');
+    const node = sel('race');
+    const snapshot = `[${node}.value, JSON.parse(${sel('model')}.value).race, new FormData(${form}).get('race')]`;
+    const check = async (value) => {
+      await afterSelectReset();
+      assert.deepEqual(await evaluate(snapshot), [value, value, value]);
+    };
+    await evaluate(`${form}.reset(); ${sel('revise')}.click()`);
+    await check('Revised');
+    assert.deepEqual((await selectModel()).raceMany, ['Edited', 'Revised']);
+    assert.deepEqual(await selectState('race-many'), [[0, 'Edited', ['Edited', 'Revised'], true, ['Edited', 'Revised']]]);
+    await selectAction('edit');
+    await evaluate(`${form}.reset(); ${sel('edit')}.click()`);
+    await check('Original');
+    assert.deepEqual((await selectModel()).raceMany, ['Edited'], 'a fresh array is observable even with equal contents');
+    await selectAction('edit');
+    await check('Edited');
+    await afterSelectReset('races');
+    await check('Original');
+    assert.deepEqual((await selectModel()).raceMany, []);
+    assert.deepEqual(await selectState('race-many'), [absent()]);
+    await selectAction('edit');
+    await evaluate(`(() => {
+      const node = ${node};
+      const log = window.__selectRace = [];
+      node.focus();
+      window.addEventListener('reset', event => {
+        log.push(['reset', event.target === node.form, event.isTrusted]);
+        setTimeout(() => {
+          log.push(['checkpoint', ...${snapshot}]);
+          setTimeout(() => log.push(['later', ...${snapshot}]), 0);
+        }, 0);
+      }, { once: true, capture: true });
+      node.addEventListener('keydown', () => {
+        node.form.reset();
+        log.push(['returned', node.value]);
+      }, { once: true });
+      node.addEventListener('change', event => log.push(['edit', event.isTrusted, node.value]), { once: true });
+    })()`);
+    await key('ArrowDown', 'ArrowDown', 40);
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !await evaluate("window.__selectRace.at(-1)?.[0] === 'later'")) {
+      await afterSelectReset();
+    }
+    assert.deepEqual(await evaluate('window.__selectRace'), [
+      ['reset', true, true], ['returned', 'Original'], ['edit', true, 'Revised'],
+      ['checkpoint', 'Revised', 'Revised', 'Revised'], ['later', 'Revised', 'Revised', 'Revised']
+    ]);
+  });
+  console.log('Select cases passed: ownership, size matrix, empty versus absent, option order, scope, reset, reset race.');
+
   assert.deepEqual(pageErrors, [], 'unexpected browser runtime or console errors');
   console.log(`Component fixture passed in ${executable}.`);
 } finally {

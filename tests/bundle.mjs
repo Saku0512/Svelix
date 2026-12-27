@@ -42,6 +42,7 @@ const ALL_JS_MODULES = [
   'Popover.svelte',
   'Radio.svelte',
   'RadioGroup.svelte',
+  'Select.svelte',
   'Separator.svelte',
   'radio-group-context.js'
 ];
@@ -57,6 +58,7 @@ const ALL_STYLE_MODULES = [
   'Popover.svelte',
   'Radio.svelte',
   'RadioGroup.svelte',
+  'Select.svelte',
   'Separator.svelte'
 ];
 
@@ -75,6 +77,7 @@ const COMPONENT_CSS_PATTERNS = {
   'Popover.svelte': /:where\(div\[popover\](?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
   'Radio.svelte': /:where\(input\[type=['"]?radio['"]?\][^\)]*\)\{[^}]*inline-size:\s*1\.25em/,
   'RadioGroup.svelte': /:where\(fieldset/,
+  'Select.svelte': /:where\(select(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
   'Separator.svelte': /data-svelix-orientation/
 };
 
@@ -265,9 +268,20 @@ try {
       expectedStyles: ['Disclosure.svelte']
     },
     {
+      name: 'select-only',
+      app: `<script>
+  import { Select } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Select value="basic"><option value="basic">Basic</option></Select>
+`,
+      expectedJs: ['Select.svelte'],
+      expectedStyles: ['Select.svelte']
+    },
+    {
       name: 'all-components',
       app: `<script>
-  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator } from '@saku0512/svlix';
   import '@saku0512/svlix/styles.css';
   let val = $state('');
   let checked = $state(false);
@@ -279,6 +293,7 @@ try {
 <RadioGroup legend="Plan" name="plan" bind:value={plan}>
   <Radio value="pro" />
 </RadioGroup>
+<Select value="basic"><option value="basic">Basic</option></Select>
 <Separator />
 <Button>Submit</Button>
 <Dialog aria-label="Inspector">Dialog content</Dialog>
@@ -368,7 +383,7 @@ try {
 
   // Verify partial barrel imports emit strictly smaller JS and CSS than importing all components.
   const full = results.get('all-components');
-  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only', 'dialog-only', 'popover-only', 'disclosure-only']) {
+  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only', 'dialog-only', 'popover-only', 'disclosure-only', 'select-only']) {
     const partial = results.get(partialName);
     assert.ok(
       partial.jsSize.raw < full.jsSize.raw && partial.cssSize.raw < full.cssSize.raw,

@@ -7,4 +7,5 @@ export { default as Label } from './Label.svelte';
 export { default as Popover } from './Popover.svelte';
 export { default as Radio } from './Radio.svelte';
 export { default as RadioGroup } from './RadioGroup.svelte';
+export { default as Select } from './Select.svelte';
 export { default as Separator } from './Separator.svelte';
