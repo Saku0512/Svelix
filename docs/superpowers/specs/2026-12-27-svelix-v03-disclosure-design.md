@@ -43,7 +43,7 @@ type DisclosureProps = Omit<HTMLDetailsAttributes,
 
 No `defaultOpen` or separate controlled flag. A native toggle can occur during initial rendering. There is no promised callback count per assignment or ordering across siblings. For a programmatic close or open, change the bound boolean or use the native property through a Svelte attachment.
 
-A missing, `null`, empty or whitespace-only `name` omits the attribute. For a nonblank string preserve its exact spelling, including surrounding spaces. Equal names in the same tree opt into native exclusivity, including with plain `<details>` outside Svelix. Distinct names and unnamed items remain independent. Closing the last open member is allowed. Name changes update the native attribute and follow the browser's exclusivity rules. No generated ID or local group boundary.
+Omit the `name` attribute only when the prop is absent, `undefined`, `null` or the empty string. Preserve every nonempty string verbatim, including whitespace-only strings and surrounding spaces; do not trim or normalize names. Equal names in the same tree opt into native exclusivity, including with plain `<details>` outside Svelix. Distinct names and unnamed items remain independent. Closing the last open member is allowed. Name changes update the native attribute and follow the browser's exclusivity rules. No generated ID or local group boundary.
 
 Supply at most one initially open member per group, avoid conflicting simultaneous writes and never nest members of the same group. Conflicting initial markup is outside the contract because parsing can already change it. Choose unique names for unrelated groups. Keep related sections together under a useful heading and use exclusivity only if readers can work without comparing open sections.
 
@@ -65,7 +65,7 @@ Reuse `--svelix-` tokens `background`, `foreground`, `border`, `border-width`, `
 
 ## SSR, hydration and browser limits
 
-Render the same summary, body, normalized name and initial boolean attribute on the server. Emit `open` only for true. Hydrate valid markup in place without warnings, toggling on mount or replaying events. Preserve a user toggle made before hydration and synchronize a bound parent to that live state. Later parent writes still apply.
+Render the same summary, body, verbatim nonempty name and initial boolean attribute on the server. Omit `name` only when absent, `undefined`, `null` or empty; preserve whitespace-only values without trimming or normalization. Emit `open` only for true. Hydrate valid markup in place without warnings, toggling on mount or replaying events. Preserve a user toggle made before hydration and synchronize a bound parent to that live state. Later parent writes still apply.
 
 Without native details and summary interaction Disclosure is unsupported. Consumers should show essential information inline. If only `name` exclusivity is missing, disclosures still work independently and exclusive behavior is unsupported. Do not use grouping to enforce business constraints. No polyfill or JavaScript grouping fallback.
 
@@ -74,7 +74,7 @@ Without native details and summary interaction Disclosure is unsupported. Consum
 These are requirements for the future implementation.
 
 - Compare trusted pointer, Enter, Space, Tab and Shift+Tab behavior to native markup. Check summary naming, expanded state, marker, collapsed focus order and exposed content in the Accessibility Tree. Verify hidden form controls retain data and reset behavior.
-- Exercise omitted and explicit initial state, reactive changes, binding in both directions, queued toggles, unrelated updates and sibling closure. Cover unnamed, blank, distinct, shared, changed and case-sensitive names, plain details peers, closing the last member and lack of native grouping support.
+- Exercise omitted and explicit initial state, reactive changes, binding in both directions, queued toggles, unrelated updates and sibling closure. Cover absent, `undefined`, `null`, empty, whitespace-only and other distinct, shared, changed and case-sensitive names. Include a native whitespace-named `<details>` peer in grouping evidence, as well as plain details peers, closing the last member and lack of native grouping support. Verify all nonempty names are preserved verbatim without trimming or normalization.
 - Verify string escaping, snippets, multiple body nodes, deterministic SSR, retained nodes, pre-hydration toggles and subsequent interactions. Check nested light/dark themes, class overrides, host isolation, keyboard focus and forced colors. Verify packed declarations accept both summary forms, callbacks and boolean binding and reject missing summaries, invalid values and `disabled`. Measure unused JS and CSS elimination.
 - Require `npm run check`, `npm run build`, `npm run test:components`, `npm run test:ssr`, `npm run test:theme`, `npm run test:package` and `npm run test:bundle`. Under [#27](https://github.com/Saku0512/Svelix/issues/27) record Chrome and Firefox or WebKit versions, grouping support and remaining manual screen-reader, zoom and OS contrast checks.
 - Publish runnable independent and exclusive examples with visible names, a summary snippet, reactive binding, keyboard guidance, form implications, grouping trade-offs and measured browser limits.
@@ -87,4 +87,4 @@ Disclosure is the **required stateful lowering case in v0.4**. Prove the native 
 
 ## Decisions awaiting maintainer approval
 
-Approve required string-or-snippet `summary`, direct body content, boolean `bind:open`, live state on hydration, blank-name omission and independent behavior where grouping is unavailable.
+Approve required string-or-snippet `summary`, direct body content, boolean `bind:open`, live state on hydration, omission of `name` only when absent, `undefined`, `null` or empty, verbatim preservation of every nonempty name including whitespace-only values, and independent behavior where grouping is unavailable.
