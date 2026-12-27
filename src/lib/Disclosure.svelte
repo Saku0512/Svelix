@@ -9,9 +9,10 @@
     open?: boolean;
   };
 
-  let { summary, open = $bindable(), name, children, ontoggle, ...rest }: DisclosureProps = $props();
+  // A write to the bindable value can override a one-way prop locally.
+  let { summary, open: parentOpen, open = $bindable(), name, children, ontoggle, ...rest }: DisclosureProps = $props();
 
-  const initialOpen = untrack(() => open === true);
+  const initialOpen = untrack(() => parentOpen === true);
   const server = typeof document === 'undefined';
   const marker = untrack(() => {
     const keys = new Set(Object.keys(rest).map((key) => key.toLowerCase()));
@@ -23,31 +24,30 @@
   const initialization = { [createAttachmentKey()]: attachDisclosure };
 
   function attachDisclosure(node: HTMLDetailsElement): () => void {
-    let previousOpen: boolean | undefined;
+    let previousParentOpen: boolean | undefined;
     untrack(() => {
-      previousOpen = open;
       if (node.hasAttribute(marker)) {
         node.removeAttribute(marker);
-        if (open !== undefined && open !== node.open) {
+        if (parentOpen !== undefined && parentOpen !== node.open) {
           open = node.open;
-          previousOpen = open;
         }
       } else if (initialOpen) {
         node.open = true;
       }
+      previousParentOpen = parentOpen;
     });
 
     $effect(() => {
-      const nextOpen = open;
-      if (nextOpen === previousOpen) return;
-      previousOpen = nextOpen;
+      const nextOpen = parentOpen;
+      if (nextOpen === previousParentOpen) return;
+      previousParentOpen = nextOpen;
       if (nextOpen !== undefined && nextOpen !== node.open) node.open = nextOpen;
     });
 
     const syncOpen = (event: ToggleEvent) => {
-      if (open !== undefined && open !== node.open) {
+      if (parentOpen !== undefined && parentOpen !== node.open) {
         open = node.open;
-        previousOpen = open;
+        previousParentOpen = parentOpen;
       }
       ontoggle?.call(node, event as ToggleEvent & { currentTarget: HTMLDetailsElement });
     };

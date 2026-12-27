@@ -218,6 +218,8 @@
   }
 
   let disclosureInput = $state<boolean | undefined>(true);
+  let disclosureConfig = $state({ open: true, title: 'first' });
+  let disclosureConfigToggles = $state<Record<string, boolean>>({});
   let disclosureBound = $state(false);
   let disclosurePeerOpen = $state(false);
   let disclosurePeerName = $state('faq');
@@ -243,6 +245,11 @@
       currentTarget: node.id, cancelable: event.cancelable, canceled: event.defaultPrevented,
       open: node.open, oldState: event.oldState, newState: event.newState, trusted: event.isTrusted
     };
+  }
+
+  function recordConfigToggle(event: ToggleEvent & { currentTarget: HTMLDetailsElement }) {
+    const { id, open } = event.currentTarget;
+    disclosureConfigToggles[id] = open;
   }
 
   const captureDisclosure: Attachment<HTMLDetailsElement> = (node) => {
@@ -1131,6 +1138,9 @@
     <Disclosure id="disc-undefined" summary="Undefined state" open={undefined} />
     <Disclosure id="disc-expanded" summary="Initially expanded" open />
     <Disclosure id="disc-one-way" summary="One-way state" open={disclosureInput} data-updated={disclosureUpdate} />
+    <Disclosure id="disc-config-expression" summary="One-way expression" open={disclosureConfig.open}
+      title={disclosureConfig.title} ontoggle={recordConfigToggle} />
+    <Disclosure id="disc-config-spread" summary="One-way spread" {...disclosureConfig} ontoggle={recordConfigToggle} />
     {#if mountDisclosure}
       <Disclosure
         id="disc-bound"
@@ -1152,6 +1162,12 @@
     <button id="disc-one-way-false" type="button" onclick={() => (disclosureInput = false)}>Close one-way</button>
     <button id="disc-one-way-true" type="button" onclick={() => (disclosureInput = true)}>Open one-way</button>
     <button id="disc-one-way-release" type="button" onclick={() => (disclosureInput = undefined)}>Release one-way</button>
+    <button id="disc-config-replace" type="button" onclick={() => {
+      disclosureConfig = { ...disclosureConfig, title: disclosureConfig.title === 'first' ? 'second' : 'third' };
+    }}>Replace config title</button>
+    <button id="disc-config-write" type="button" onclick={() => {
+      disclosureConfig = { ...disclosureConfig, open: !disclosureConfig.open };
+    }}>Change config open</button>
     <button id="disc-parent-write" type="button" onclick={() => (disclosureBound = !disclosureBound)}>Write bound state</button>
     <button id="disc-remount" type="button" onclick={() => (mountDisclosure = !mountDisclosure)}>Toggle fixture mount</button>
     <button id="disc-clear-events" type="button" onclick={() => (disclosureEvents = [])}>Clear toggle events</button>
@@ -1179,6 +1195,7 @@
     </form>
     <output id="disc-model" hidden>{JSON.stringify({
       input: disclosureInput ?? 'undefined', bound: disclosureBound, peer: disclosurePeerOpen,
+      config: disclosureConfig, configToggles: disclosureConfigToggles,
       attached: disclosureNode?.id ?? 'undefined', cleanups: disclosureCleanups,
       invalid: disclosureInvalid, submissions: disclosureSubmissions, events: disclosureEvents
     })}</output>

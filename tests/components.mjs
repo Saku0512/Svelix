@@ -2873,6 +2873,37 @@ try {
     assert.deepEqual(await discOpen('disc-bound'), [false]);
   });
 
+  await runCase('disclosure: unchanged one-way config', async () => {
+    const ids = ['disc-config-expression', 'disc-config-spread'];
+    const titles = () => evaluate(`[${ids.map((id) => `${discNode(id)}.title`).join(', ')}]`);
+    const waitForToggle = (open) => discWait(`both config disclosures delivering open=${open}`,
+      ({ configToggles }) => ids.every((id) => configToggles[id] === open));
+    assert.deepEqual(await discOpen(...ids), [true, true]);
+    for (const id of ids) await mouseClick(id, 'summary');
+    await waitForToggle(false);
+    assert.deepEqual(await discOpen(...ids), [false, false]);
+
+    await invokeFixtureControl('disc-config-replace');
+    assert.deepEqual(await titles(), ['second', 'second']);
+    assert.deepEqual((await discState()).config, { open: true, title: 'second' });
+    assert.deepEqual(await discOpen(...ids), [false, false], 'unchanged true inputs preserve the native collapse');
+
+    await invokeFixtureControl('disc-config-write');
+    await invokeFixtureControl('disc-config-write');
+    assert.deepEqual(await discOpen(...ids), [true, true], 'a later true input opens both disclosures');
+    await waitForToggle(true);
+    await invokeFixtureControl('disc-config-write');
+    assert.deepEqual(await discOpen(...ids), [false, false], 'a later false input closes both disclosures');
+    await waitForToggle(false);
+
+    for (const id of ids) await mouseClick(id, 'summary');
+    await waitForToggle(true);
+    await invokeFixtureControl('disc-config-replace');
+    assert.deepEqual(await titles(), ['third', 'third']);
+    assert.deepEqual((await discState()).config, { open: false, title: 'third' });
+    assert.deepEqual(await discOpen(...ids), [true, true], 'unchanged false inputs preserve the native opening');
+  });
+
   await runCase('disclosure: exact names', async () => {
     const native = await evaluate(`(() => {
       const first = document.createElement('details');
@@ -3049,7 +3080,7 @@ try {
     await mouseClick('disc-bound', 'summary');
     await discWait('both listeners on the replacement node', ({ events }) => events.length === 2);
   });
-  console.log('Disclosure cases passed: summary navigation, state ownership, exact names, collapsed controls, scope.');
+  console.log('Disclosure cases passed: summary navigation, state ownership, unchanged one-way config, exact names, collapsed controls, scope.');
 
   assert.deepEqual(pageErrors, [], 'unexpected browser runtime or console errors');
   console.log(`Component fixture passed in ${executable}.`);
