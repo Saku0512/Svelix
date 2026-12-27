@@ -19,7 +19,7 @@ This release completes the native platform foundation needed by later compound c
 
 - First GitHub Pages site, with Getting Started, existing component references, theming, accessibility, and compatibility content
 - Documentation coverage checks for every public export and CSS token
-- Experimental, opt-in compiler package with lowering for representative static primitives and stateful Disclosure, plus analysis and reporting for Input
+- Experimental, opt-in development-only `@saku0512/svlix-compiler` package with lowering for representative static primitives and stateful Disclosure, plus analysis and reporting for Input
 - Safe fallback, diagnostics, input-to-output fixtures, equivalence tests, and a build report
 - Compile time, JavaScript, and CSS measurements to establish budgets for later releases
 
