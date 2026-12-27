@@ -250,3 +250,124 @@ Native input attributes and event callbacks are forwarded except `type` and `chi
   <Button type="button" variant="ghost">Copy</Button>
 </div>
 ```
+
+## Dialog
+
+`Dialog` renders a native `<dialog>` in place. Open it modally for a confirmation that blocks interaction with the rest of the document, or modelessly for an inspector that keeps the surrounding page usable.
+
+### API
+
+Use `ComponentProps<typeof Dialog>` to refer to the props in TypeScript.
+
+| Prop | Type | Default | Ownership |
+| --- | --- | --- | --- |
+| `children` | `Snippet` | omitted | Svelte renders the snippet directly inside the dialog. |
+| `open` | `boolean \| null` | omitted | The initial state only. `true` starts modeless without moving focus. Omitted, `false`, and `null` start closed. |
+| `closedby` | `'any' \| 'closerequest' \| 'none' \| null` | omitted | The browser applies its default close policy or the supplied native policy. |
+| `oncancel`, `onclose` | `(event: Event & { currentTarget: HTMLDialogElement }) => void` | omitted | The browser delivers the original events. The application may veto a cancelable request or read the result on close. |
+| `onbeforetoggle`, `ontoggle` | `(event: ToggleEvent & { currentTarget: HTMLDialogElement }) => void` | omitted | The browser reports transitions where supported. A cancelable opening may be vetoed and queued toggle events may coalesce. |
+| Other native attributes | `HTMLDialogAttributes` | native defaults | The application supplies the ID, accessible name, content and other attributes. Dialog reserves `tabindex`, `popover`, and `aria-modal`. |
+| `{@attach capture}` | `Attachment<HTMLDialogElement>` | omitted | Svelte passes the native element to the application's attachment. |
+
+### Behavior and limits
+
+- Give the dialog a meaningful accessible name with `aria-labelledby` referring to a visible heading, or with `aria-label`. Use `aria-describedby` for a short description and include a keyboard-reachable close control. The browser owns Tab and Shift+Tab navigation. Use one suitable `autofocus` target, such as Cancel for a destructive action.
+- Use a unique ID and `command="show-modal"` with `commandfor` on a native button or Svelix `Button` in the same tree. Where commands are unavailable, use a button that calls `showModal()` on the connected dialog. For a modeless inspector, call `show()`. Close before switching modes. Calling `showModal()` on an open modeless dialog throws `InvalidStateError`.
+- Read `node.open` and `node.matches(':modal')` for live state. Use native methods or invokers for changes after mount. The server renders the initial state and hydration preserves the live dialog, including invocations before hydration. To start with a modal, render it closed and have the application call `showModal()` after mount.
+- By default, modal dialogs accept platform close requests such as Escape, and modeless dialogs require explicit dismissal. Where `closedby` is supported, `any` also allows clicking outside, `closerequest` allows platform requests, and `none` requires explicit dismissal. `requestClose(result?)` permits cancellation through `oncancel` even with `closedby="none"`. An internal `command="request-close"` button can also supply a `value`. Use `close(result?)` or an internal `command="close"` button for direct dismissal, which bypasses `cancel`. If `requestClose()` is unavailable, explicitly decide whether to use direct dismissal.
+- A successful `<form method="dialog">` submission closes with the submitter's value and leaves the form values intact, with no network submission. Native validation or `preventDefault()` on submit can keep it open. The queued `close` event reports the result through `event.currentTarget.returnValue`. The result starts as an empty string and may persist through a close without a result. Clear it before reopening if each session needs a fresh result.
+- The browser restores focus when applicable and respects focus that has moved outside a modeless dialog. If the opener is removed or the workflow continues elsewhere, use `onclose` to focus a logical destination.
+- The surface uses the inherited Svelix theme, scrolls when content exceeds the viewport, and keeps native placement. Use a class to override the surface or `.confirm::backdrop` to customize the backdrop. The browser supplies the fallback backdrop where CSS color mixing is unavailable.
+- Chromium 156.0.8078.79 was verified for native modal isolation, invoker commands, `requestClose()`, `closedby`, toggle events and dialog forms. Check those features separately in target browsers. If native methods or modal isolation are unavailable, offer a separate confirmation flow such as a dedicated page. Screen-reader announcements, zoom and operating system contrast settings require manual checks.
+- Standard Svelte 5 compilation is sufficient. The application owns decisions about validation, persistence and what to do with the result.
+
+### Examples
+
+#### Modal confirmation
+
+```svelte
+<script lang="ts">
+  import { Button, Dialog } from '@saku0512/svlix';
+  import type { Attachment } from 'svelte/attachments';
+  import '@saku0512/svlix/styles.css';
+
+  const id = $props.id();
+  let dialog: HTMLDialogElement | undefined;
+  let requireExplicitChoice = $state(false);
+  let result = $state('');
+
+  const capture: Attachment<HTMLDialogElement> = (node) => {
+    dialog = node;
+    return () => { dialog = undefined; };
+  };
+</script>
+
+<h2 id={id + '-documents'} tabindex="-1">Documents</h2>
+<Button
+  id={id + '-review'}
+  type="button"
+  command="show-modal"
+  commandfor={id + '-confirm'}
+  onclick={(event) => {
+    if (!dialog) return;
+    dialog.returnValue = '';
+    if (!('commandForElement' in event.currentTarget)) dialog.showModal();
+  }}
+>Review deletion</Button>
+
+<Dialog
+  id={id + '-confirm'}
+  class="confirm"
+  aria-labelledby={id + '-confirm-title'}
+  {@attach capture}
+  oncancel={(event) => {
+    if (requireExplicitChoice) event.preventDefault();
+  }}
+  onclose={(event) => {
+    result = event.currentTarget.returnValue;
+    if (!document.getElementById(id + '-review')) {
+      document.getElementById(id + '-documents')?.focus();
+    }
+  }}
+>
+  <h2 id={id + '-confirm-title'}>Confirm deletion</h2>
+  <form method="dialog">
+    <label>
+      <input type="checkbox" bind:checked={requireExplicitChoice} />
+      Require an explicit choice
+    </label>
+    <Button type="button" autofocus onclick={() => dialog?.close('cancel')}>Cancel</Button>
+    <Button type="submit" value="delete">Delete</Button>
+  </form>
+</Dialog>
+
+<output>{result}</output>
+
+<style>
+  :global(.confirm::backdrop) {
+    background-color: rgb(15 23 42 / 60%);
+  }
+</style>
+```
+
+#### Modeless inspector
+
+```svelte
+<script lang="ts">
+  import { Button, Dialog } from '@saku0512/svlix';
+  import type { Attachment } from 'svelte/attachments';
+  import '@saku0512/svlix/styles.css';
+
+  let inspector: HTMLDialogElement | undefined;
+  const capture: Attachment<HTMLDialogElement> = (node) => {
+    inspector = node;
+    return () => { inspector = undefined; };
+  };
+</script>
+
+<Button type="button" onclick={() => inspector?.show()}>Open inspector</Button>
+<Dialog aria-label="Document inspector" {@attach capture}>
+  <p>Document status: ready for review.</p>
+  <Button type="button" onclick={() => inspector?.close()}>Close inspector</Button>
+</Dialog>
+```

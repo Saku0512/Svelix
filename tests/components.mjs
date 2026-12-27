@@ -296,6 +296,7 @@ try {
   }
   assert.equal(await evaluate(`document.body?.dataset.ready`), 'true', 'fixture did not mount');
 
+  const initialFocus = await evaluate('document.activeElement.tagName');
   const details = await evaluate(`(() => {
     const style = (id, pseudo) => getComputedStyle(document.getElementById(id), pseudo);
     const email = document.getElementById('email');
@@ -1840,6 +1841,403 @@ try {
     assert.equal(axPlanDisabled.properties.disabled, true);
     assert.equal(axLockedRadio.role, 'radio');
     assert.equal(axLockedRadio.properties.disabled, true);
+  });
+
+  const waitForDialog = async (condition) => {
+    const until = Date.now() + 3000;
+    while (Date.now() < until) {
+      if (await evaluate(condition)) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail(`Dialog observation timed out: ${condition}`);
+  };
+  const dialogState = () => evaluate(`JSON.parse(document.getElementById('dlg-state').value)`);
+  const dialogEvents = async (listener) => (await dialogState()).events.filter((event) => event.listener === listener);
+  const dlg = "document.getElementById('dlg-confirm')";
+  const focusDialogControl = (id) => evaluate(`document.getElementById(${JSON.stringify(id)}).focus()`);
+  const activeDialogControl = () => evaluate('document.activeElement.id');
+  const invokeFixtureControl = (id) => evaluate(`document.getElementById(${JSON.stringify(id)}).click()`);
+  const openDialog = () => evaluate(`${dlg}.showModal()`);
+  const clearDialogEvents = async () => {
+    await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await invokeFixtureControl('dlg-clear-events');
+  };
+  const closeEvents = "JSON.parse(document.getElementById('dlg-state').value).events.filter((event) => event.type === 'close' && event.listener === 'callback')";
+  const closeDialog = async () => {
+    const previous = await evaluate(`${closeEvents}.length`);
+    await evaluate(`${dlg}.close()`);
+    await waitForDialog(`${closeEvents}.length > ${previous}`);
+  };
+
+  const dialogFeatures = await evaluate(`(() => {
+    const peer = document.getElementById('dlg-peer');
+    let toggle = false;
+    peer.addEventListener('beforetoggle', () => { toggle = true; }, { once: true });
+    peer.show();
+    peer.close();
+    return {
+      commands: 'commandForElement' in HTMLButtonElement.prototype,
+      requestClose: typeof peer.requestClose === 'function',
+      closedBy: 'closedBy' in peer,
+      toggle
+    };
+  })()`);
+
+  await runCase('dialog: modal isolation', async () => {
+    assert.equal(initialFocus, 'BODY', 'initial modeless open must not move focus');
+    assert.equal(await evaluate("document.getElementById('dlg-inspector').dataset.openAtAttachment"), 'true',
+      'the caller attachment must observe the initialized fresh node');
+    assert.deepEqual(await evaluate(`['dlg-confirm', 'dlg-initial-null', 'dlg-initial-false', 'dlg-inspector']
+      .map((id) => { const node = document.getElementById(id); return [node.open, node.matches(':modal')]; })`),
+    [[false, false], [false, false], [false, false], [true, false]]);
+    await focusDialogControl('dlg-outside');
+    await invokeFixtureControl('dlg-toggle-initial');
+    assert.deepEqual(await evaluate(`[
+      document.getElementById('dlg-initial-null').open,
+      document.getElementById('dlg-inspector').open,
+      document.activeElement.id
+    ]`), [false, true, 'dlg-outside'], 'reactive initial props must leave live state and focus alone');
+
+    await evaluate("document.getElementById('dlg-inspector').close()");
+    await invokeFixtureControl('dlg-toggle-initial');
+    assert.deepEqual(await evaluate(`[
+      document.getElementById('dlg-inspector').open,
+      document.getElementById('dlg-inspector').dataset.updated,
+      document.activeElement.id
+    ]`), [false, 'true', 'dlg-outside'], 'changing forwarded props must not rerun initialization');
+
+    await evaluate(`${dlg}.show()`);
+    assert.deepEqual(await evaluate(`[${dlg}.open, ${dlg}.matches(':modal'), document.activeElement.id]`),
+      [true, false, 'dlg-cancel']);
+    await focusDialogControl('dlg-outside');
+    assert.equal(await activeDialogControl(), 'dlg-outside');
+    assert.equal(await evaluate(`(() => {
+      try { ${dlg}.showModal(); } catch (error) { return error.name; }
+    })()`), 'InvalidStateError');
+    await closeDialog();
+    assert.equal(await activeDialogControl(), 'dlg-outside', 'modeless close must respect outside focus');
+
+    await focusDialogControl('dlg-review');
+    await openDialog();
+    assert.equal(await evaluate(`${dlg}.matches(':modal')`), true);
+    const ax = await getAxNode('dlg-confirm');
+    assert.equal(ax.role, 'dialog');
+    assert.equal(ax.name, 'Confirm deletion');
+    assert.equal(ax.description, 'This action removes the document.');
+    assert.equal(ax.properties.modal, true);
+    assert.equal(await activeDialogControl(), 'dlg-cancel');
+    await key('Tab', 'Tab', 9);
+    assert.equal(await activeDialogControl(), 'dlg-native-close');
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', {
+        type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: 8
+      });
+    }
+    assert.equal(await activeDialogControl(), 'dlg-cancel');
+    await focusDialogControl('dlg-outside');
+    assert.equal(await activeDialogControl(), 'dlg-cancel', 'outside elements must be inert to focus');
+    await mouseClick('dlg-outside');
+    assert.equal((await dialogState()).outside, 0, 'outside controls must be inert to pointer activation');
+    assert.equal(await evaluate(`${dlg}.matches(':modal')`), true);
+    await mouseClick('dlg-cancel');
+    assert.equal(await activeDialogControl(), 'dlg-review');
+
+    await clearDialogEvents();
+    await openDialog();
+    await invokeFixtureControl('dlg-remove-review');
+    assert.equal(await evaluate("document.getElementById('dlg-review')"), null);
+    await closeDialog();
+    assert.equal(await activeDialogControl(), 'dlg-outside', 'the close callback can choose focus after invoker removal');
+    await invokeFixtureControl('dlg-remove-review');
+  });
+
+  await runCase('dialog: close requests', async () => {
+    assert.equal(await evaluate(`${dlg}.returnValue`), '');
+    if (dialogFeatures.commands) {
+      await mouseClick('dlg-peer-review');
+      assert.equal(await evaluate("document.getElementById('dlg-peer').matches(':modal')"), true);
+      await evaluate("document.getElementById('dlg-peer').close()");
+
+      await clearDialogEvents();
+      await invokeFixtureControl('dlg-veto-command');
+      await mouseClick('dlg-review');
+      assert.equal(await evaluate(`${dlg}.open`), false);
+      assert.deepEqual((await dialogEvents('native')).map(({ type, canceled }) => [type, canceled]),
+        [['command', true]]);
+      await invokeFixtureControl('dlg-veto-command');
+
+      await mouseClick('dlg-review-native');
+      assert.equal(await evaluate(`${dlg}.matches(':modal')`), true);
+      await mouseClick('dlg-native-close');
+      assert.deepEqual(await evaluate(`[${dlg}.open, ${dlg}.returnValue]`), [false, 'native-result']);
+
+      await mouseClick('dlg-review');
+      assert.equal(await evaluate(`${dlg}.matches(':modal')`), true);
+      await mouseClick('dlg-request-close');
+      assert.deepEqual(await evaluate(`[${dlg}.open, ${dlg}.returnValue]`), [false, 'button-result']);
+
+      await focusDialogControl('dlg-review-native');
+      await key('Enter', 'Enter', 13);
+      assert.equal(await evaluate(`${dlg}.matches(':modal')`), true);
+      await focusDialogControl('dlg-request-close');
+      await key(' ', 'Space', 32);
+      assert.deepEqual(await evaluate(`[${dlg}.open, ${dlg}.returnValue]`), [false, 'button-result']);
+    } else {
+      console.log('Dialog invoker commands unavailable on the native peer; method invocations are exercised.');
+    }
+
+    if (dialogFeatures.toggle) {
+      await clearDialogEvents();
+      await invokeFixtureControl('dlg-veto-opening');
+      await focusDialogControl('dlg-review');
+      await openDialog();
+      assert.deepEqual(await evaluate(`[${dlg}.open, document.activeElement.id]`), [false, 'dlg-review']);
+      assert.deepEqual((await dialogEvents('callback')).map(({ type, cancelable, canceled, open, transition }) =>
+        [type, cancelable, canceled, open, transition]), [['beforetoggle', true, true, false, 'closed:open']]);
+      await invokeFixtureControl('dlg-veto-opening');
+    } else {
+      console.log('Dialog toggle events unavailable on the native peer; method invocations are exercised.');
+    }
+
+    await clearDialogEvents();
+    await evaluate(`${dlg}.returnValue = 'previous'`);
+    await focusDialogControl('dlg-review');
+    await openDialog();
+    await invokeFixtureControl('dlg-veto-cancel');
+    if (dialogFeatures.requestClose) {
+      await evaluate(`${dlg}.requestClose('discard')`);
+    } else {
+      console.log('Dialog requestClose unavailable on the native peer; native Escape is exercised.');
+      // Establish user activation before Escape, including on browsers that gate close watchers.
+      await mouseClick('dlg-title');
+      await focusDialogControl('dlg-cancel');
+      await key('Escape', 'Escape', 27);
+    }
+    await waitForDialog("JSON.parse(document.getElementById('dlg-state').value).events.some((event) => event.type === 'cancel' && event.listener === 'callback')");
+    assert.deepEqual(await evaluate(`[${dlg}.open, ${dlg}.matches(':modal'), ${dlg}.returnValue, document.activeElement.id]`),
+      [true, true, 'previous', 'dlg-cancel']);
+    const prevented = (await dialogEvents('callback')).filter(({ type }) => type === 'cancel' || type === 'close');
+    assert.deepEqual(prevented.map(({ type, cancelable, canceled }) => [type, cancelable, canceled]), [['cancel', true, true]]);
+    const original = (await dialogEvents('native')).find(({ type }) => type === 'cancel');
+    assert.deepEqual(prevented[0], { ...original, listener: 'callback', canceled: true },
+      'cancel callback must receive the original event with live state');
+
+    await clearDialogEvents();
+    await invokeFixtureControl('dlg-veto-cancel');
+    if (dialogFeatures.requestClose) {
+      assert.deepEqual(await evaluate(`(() => {
+        const node = ${dlg};
+        let closeDelivered = false;
+        node.addEventListener('close', () => { closeDelivered = true; }, { once: true });
+        node.requestClose('discard');
+        return [node.open, node.returnValue, closeDelivered];
+      })()`), [false, 'discard', false], 'close delivery is queued');
+    } else {
+      await key('Escape', 'Escape', 27);
+    }
+    await waitForDialog("JSON.parse(document.getElementById('dlg-state').value).events.some((event) => event.type === 'close' && event.listener === 'callback')");
+    const events = (await dialogState()).events;
+    const callbacks = events.filter(({ listener }) => listener === 'callback');
+    const requested = callbacks.filter(({ type }) => type === 'cancel' || type === 'close');
+    assert.deepEqual(requested.map(({ type, target, currentTarget, cancelable, canceled, open, modal, value }) =>
+      [type, target, currentTarget, cancelable, canceled, open, modal, value]), [
+      ['cancel', 'dlg-confirm', 'dlg-confirm', true, false, true, true, 'previous'],
+      ['close', 'dlg-confirm', 'dlg-confirm', false, false, false, false, dialogFeatures.requestClose ? 'discard' : 'previous']
+    ]);
+    assert.deepEqual(events.filter(({ listener, type }) => listener === 'native' && type !== 'command'),
+      callbacks.map((event) => ({ ...event, listener: 'native' })),
+      'all callbacks must receive the same native events in order');
+    assert.equal(await activeDialogControl(), 'dlg-review');
+
+    await clearDialogEvents();
+    await openDialog();
+    await invokeFixtureControl('dlg-veto-cancel');
+    await evaluate(`${dlg}.close('saved')`);
+    await waitForDialog("JSON.parse(document.getElementById('dlg-state').value).events.some((event) => event.type === 'close' && event.listener === 'callback')");
+    assert.deepEqual((await dialogEvents('callback')).filter(({ type }) => type === 'cancel' || type === 'close')
+      .map(({ type, value }) => [type, value]), [['close', 'saved']]);
+    await invokeFixtureControl('dlg-veto-cancel');
+
+    await clearDialogEvents();
+    await evaluate(`(() => { ${dlg}.showModal(); ${dlg}.close(); })()`);
+    assert.equal(await evaluate(`${dlg}.returnValue`), 'saved', 'resultless close preserves the existing result');
+    if (dialogFeatures.toggle) {
+      await waitForDialog("JSON.parse(document.getElementById('dlg-state').value).events.some((event) => event.type === 'toggle' && event.listener === 'callback')");
+      const peerTransitions = await evaluate(`new Promise((resolve) => {
+        const peer = document.getElementById('dlg-peer');
+        peer.addEventListener('toggle', (event) => resolve([event.oldState + ':' + event.newState]), { once: true });
+        peer.showModal();
+        peer.close();
+      })`);
+      assert.deepEqual((await dialogEvents('callback')).filter(({ type }) => type === 'toggle')
+        .map(({ transition }) => transition), peerTransitions);
+      assert.deepEqual(peerTransitions, ['closed:closed'], 'coalesced native toggle reports the final state once');
+    }
+
+    const checkClosePolicy = async (id, policy, modal, action, expectedOpen) => {
+      const node = `document.getElementById(${JSON.stringify(id)})`;
+      await mouseClick('dlg-outside');
+      if (id === 'dlg-policy') {
+        await invokeFixtureControl(`dlg-policy-${policy}`);
+        assert.equal(await evaluate(`${node}.getAttribute('closedby')`), policy, 'the component must forward closedby');
+      } else {
+        await evaluate(policy === null
+          ? `${node}.removeAttribute('closedby')`
+          : `${node}.setAttribute('closedby', ${JSON.stringify(policy)})`);
+      }
+      await evaluate(`${node}.${modal ? 'showModal' : 'show'}()`);
+      if (action === 'escape') await key('Escape', 'Escape', 27);
+      if (action === 'outside') await mouseClick('dlg-outside');
+      if (action === 'request') await evaluate(`${node}.requestClose()`);
+      assert.equal(await evaluate(`${node}.open`), expectedOpen, `${id}, ${policy}, ${action}`);
+      await evaluate(`${node}.close()`);
+    };
+    for (const id of ['dlg-peer', 'dlg-policy']) {
+      await checkClosePolicy(id, null, true, 'outside', true);
+      await checkClosePolicy(id, null, true, 'escape', false);
+      await checkClosePolicy(id, null, false, 'escape', true);
+      if (dialogFeatures.closedBy) {
+        await checkClosePolicy(id, 'any', true, 'outside', false);
+        await checkClosePolicy(id, 'closerequest', true, 'outside', true);
+        await checkClosePolicy(id, 'closerequest', true, 'escape', false);
+        await checkClosePolicy(id, 'none', true, 'escape', true);
+        if (dialogFeatures.requestClose) await checkClosePolicy(id, 'none', true, 'request', false);
+      }
+    }
+    if (!dialogFeatures.closedBy) console.log('Dialog closedby unavailable on the native peer; the native default policies are exercised.');
+  });
+
+  await runCase('dialog: method dialog', async () => {
+    await send('Page.enable');
+    await send('Network.enable');
+    const requests = [];
+    const navigations = [];
+    const observe = (event) => {
+      const { method, params } = JSON.parse(event.data);
+      if (method === 'Network.requestWillBeSent') requests.push(params.request.url);
+      if (method === 'Page.frameNavigated' || method === 'Page.navigatedWithinDocument') navigations.push(params);
+    };
+    socket.addEventListener('message', observe);
+    try {
+      const formDialog = "document.getElementById('dlg-form-dialog')";
+      const formValue = "document.getElementById('dlg-form-value')";
+      const formState = () => evaluate("JSON.parse(document.getElementById('dlg-form-state').value)");
+      const url = await evaluate('location.href');
+      await evaluate(`${formDialog}.showModal()`);
+      await mouseClick('dlg-form-submit');
+      assert.equal(await evaluate(`${formDialog}.open`), true);
+      assert.deepEqual(await formState(), { submits: 0, resets: 0 });
+      assert.equal(await evaluate(`${formValue}.validity.valueMissing`), true);
+
+      await evaluate(`${formValue}.value = 'Confirmed'; document.getElementById('dlg-veto-submit').click()`);
+      await mouseClick('dlg-form-submit');
+      assert.equal(await evaluate(`${formDialog}.open`), true);
+      assert.deepEqual(await formState(), { submits: 1, resets: 0 });
+
+      await invokeFixtureControl('dlg-veto-submit');
+      await mouseClick('dlg-form-submit');
+      assert.deepEqual(await evaluate(`[${formDialog}.open, ${formDialog}.returnValue, ${formValue}.value, location.href]`),
+        [false, 'accepted', 'Confirmed', url]);
+      assert.deepEqual(await formState(), { submits: 2, resets: 0 });
+      assert.deepEqual(requests, [], 'dialog form must make no network requests');
+      assert.deepEqual(navigations, [], 'dialog form must not navigate');
+    } finally {
+      socket.removeEventListener('message', observe);
+    }
+  });
+
+  await runCase('dialog: scope', async () => {
+    assert.deepEqual(await evaluate(`(() => {
+      const node = ${dlg};
+      const anonymous = document.querySelector('#dlg-anonymous dialog');
+      return {
+        tag: node.tagName,
+        cls: node.classList.contains('dialog-fixture'),
+        style: node.style.getPropertyValue('--fixture-dialog').trim(),
+        data: node.dataset.dialogKind,
+        label: node.getAttribute('aria-labelledby'),
+        reserved: ['tabindex', 'popover', 'aria-modal'].map((name) => node.hasAttribute(name)),
+        marker: node.hasAttribute('data-svelix-ssr'),
+        anonymous: [anonymous.hasAttribute('id'), anonymous.childElementCount],
+        singleChild: document.querySelector('#dlg-inspector').childElementCount
+      };
+    })()`), {
+      tag: 'DIALOG', cls: true, style: 'forwarded', data: 'confirmation', label: 'dlg-title',
+      reserved: [false, false, false], marker: false, anonymous: [false, 0], singleChild: 1
+    });
+    assert.deepEqual(await evaluate(`['light', 'dark', 'nested-light', 'token', 'class'].map((scope) =>
+      getComputedStyle(document.getElementById('dlg-' + scope)).backgroundColor)`),
+    ['rgb(255, 255, 255)', 'rgb(15, 23, 42)', 'rgb(255, 255, 255)', 'rgb(124, 58, 237)', 'rgb(4, 120, 87)']);
+    assert.deepEqual(await evaluate(`(() => {
+      const host = getComputedStyle(document.getElementById('dlg-host'));
+      const peer = getComputedStyle(document.getElementById('dlg-peer'));
+      return ['backgroundColor', 'borderWidth', 'padding', 'fontFamily'].map((prop) => host[prop] === peer[prop]);
+    })()`), [true, true, true, true]);
+
+    await openDialog();
+    const backdrop = () => evaluate(`getComputedStyle(${dlg}, '::backdrop').backgroundColor`);
+    assert.equal(await backdrop(), await evaluate(`(() => {
+      const sample = document.createElement('div');
+      sample.style.backgroundColor = 'color-mix(in srgb, var(--svelix-foreground) 32%, transparent)';
+      ${dlg}.append(sample);
+      const color = getComputedStyle(sample).backgroundColor;
+      sample.remove();
+      return color;
+    })()`));
+    await invokeFixtureControl('dlg-enable-backdrop');
+    assert.equal(await backdrop(), 'rgba(4, 120, 87, 0.6)');
+    await closeDialog();
+
+    const overflow = "document.getElementById('dlg-overflow')";
+    await evaluate(`${overflow}.showModal()`);
+    assert.deepEqual(await evaluate(`[
+      ${overflow}.offsetWidth <= innerWidth, ${overflow}.offsetHeight <= innerHeight,
+      ${overflow}.scrollHeight > ${overflow}.clientHeight, getComputedStyle(${overflow}).overflowY
+    ]`), [true, true, true, 'auto']);
+    assert.equal(await activeDialogControl(), 'dlg-overflow-end');
+    assert.equal(await evaluate(`${overflow}.scrollTop > 0`), true, 'focus can reach end of overflowing content');
+    await evaluate(`${overflow}.close()`);
+
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+    try {
+      await focusDialogControl('dlg-review');
+      await key('Tab', 'Tab', 9);
+      await openDialog();
+      await key('Tab', 'Tab', 9);
+      for (const type of ['keyDown', 'keyUp']) {
+        await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+      }
+      assert.deepEqual(await evaluate(`[
+        matchMedia('(forced-colors: active)').matches, getComputedStyle(${dlg}).borderStyle,
+        document.activeElement.id, getComputedStyle(document.activeElement).outlineStyle
+      ]`), [true, 'solid', 'dlg-cancel', 'solid']);
+      await closeDialog();
+      const anonymous = "document.querySelector('#dlg-anonymous dialog')";
+      await evaluate(`${anonymous}.showModal()`);
+      assert.deepEqual(await evaluate(`[
+        document.activeElement === ${anonymous}, getComputedStyle(${anonymous}).outlineStyle
+      ]`), [true, 'solid']);
+      await evaluate(`${anonymous}.close()`);
+    } finally {
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'none' }] });
+    }
+
+    await clearDialogEvents();
+    await evaluate(`window.__removedDialog = ${dlg}`);
+    await invokeFixtureControl('dlg-remount');
+    const unmounted = await dialogState();
+    assert.equal(unmounted.attached, 'undefined');
+    assert.equal(unmounted.cleanups, 1);
+    assert.deepEqual(unmounted.events, []);
+    await evaluate("window.__removedDialog.dispatchEvent(new Event('command'))");
+    assert.deepEqual((await dialogState()).events, [], 'attachment must remove the command listener from the old dialog');
+    await invokeFixtureControl('dlg-remount');
+    assert.equal((await dialogState()).attached, 'dlg-confirm');
+    assert.deepEqual(await evaluate(`[${dlg} === window.__removedDialog, ${dlg}.open, ${dlg}.hasAttribute('data-svelix-ssr')]`),
+      [false, false, false]);
+    await evaluate(`${dlg}.dispatchEvent(new Event('command'))`);
+    assert.deepEqual((await dialogEvents('native')).map(({ type, currentTarget }) => [type, currentTarget]),
+      [['command', 'dlg-confirm']]);
   });
 
   assert.deepEqual(pageErrors, [], 'unexpected browser runtime or console errors');

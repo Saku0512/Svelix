@@ -30,11 +30,12 @@ ensureFreshDist(root);
 
 const workDir = mkdtempSync(join(tmpdir(), 'svelix-bundle-'));
 
-// Every shipped runtime module in dist/ corresponding to the 7 public exports
+// Every shipped runtime module in dist/ corresponding to the 8 public exports
 // plus the internal RadioGroup context module.
 const ALL_JS_MODULES = [
   'Button.svelte',
   'Checkbox.svelte',
+  'Dialog.svelte',
   'Input.svelte',
   'Label.svelte',
   'Radio.svelte',
@@ -47,6 +48,7 @@ const ALL_JS_MODULES = [
 const ALL_STYLE_MODULES = [
   'Button.svelte',
   'Checkbox.svelte',
+  'Dialog.svelte',
   'Input.svelte',
   'Label.svelte',
   'Radio.svelte',
@@ -59,6 +61,7 @@ const ALL_STYLE_MODULES = [
 const COMPONENT_CSS_PATTERNS = {
   'Button.svelte': /:where\(button\[data-svelix-variant/,
   'Checkbox.svelte': /:where\(input\[type=['"]?checkbox['"]?\][^\)]*\)\{[^}]*inline-size:\s*1\.25em/,
+  'Dialog.svelte': /:where\(dialog(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)::backdrop/,
   'Input.svelte': /::placeholder/,
   'Label.svelte': /:where\(label[^\)]*\)\{[^}]*font-weight:\s*500/,
   'Radio.svelte': /:where\(input\[type=['"]?radio['"]?\][^\)]*\)\{[^}]*inline-size:\s*1\.25em/,
@@ -220,9 +223,20 @@ try {
       expectedStyles: ['Radio.svelte', 'RadioGroup.svelte']
     },
     {
+      name: 'dialog-only',
+      app: `<script>
+  import { Dialog } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Dialog aria-label="Inspector">Dialog content</Dialog>
+`,
+      expectedJs: ['Dialog.svelte'],
+      expectedStyles: ['Dialog.svelte']
+    },
+    {
       name: 'all-components',
       app: `<script>
-  import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
   import '@saku0512/svlix/styles.css';
   let val = $state('');
   let checked = $state(false);
@@ -236,6 +250,7 @@ try {
 </RadioGroup>
 <Separator />
 <Button>Submit</Button>
+<Dialog aria-label="Inspector">Dialog content</Dialog>
 `,
       expectedJs: ALL_JS_MODULES,
       expectedStyles: ALL_STYLE_MODULES
@@ -320,7 +335,7 @@ try {
 
   // Verify partial barrel imports emit strictly smaller JS and CSS than importing all components.
   const full = results.get('all-components');
-  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only']) {
+  for (const partialName of ['styles-only', 'button-only', 'label-and-separator', 'radio-group-only', 'dialog-only']) {
     const partial = results.get(partialName);
     assert.ok(
       partial.jsSize.raw < full.jsSize.raw && partial.cssSize.raw < full.cssSize.raw,

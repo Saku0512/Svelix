@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -51,6 +51,8 @@ const EXPECTED_PACKAGE_FILES = [
   'dist/Button.svelte.d.ts',
   'dist/Checkbox.svelte',
   'dist/Checkbox.svelte.d.ts',
+  'dist/Dialog.svelte',
+  'dist/Dialog.svelte.d.ts',
   'dist/Input.svelte',
   'dist/Input.svelte.d.ts',
   'dist/Label.svelte',
@@ -129,8 +131,10 @@ try {
   assert.equal(installedSvelix.peerDependencies?.svelte, '^5.59.0');
   assertPackedMarkdownLinksResolve(installedPackageRoot, 'README.md');
   assertPackedMarkdownLinksResolve(installedPackageRoot, 'CHANGELOG.md');
-  writeFileSync(join(fixture, 'consumer.ts'), `import type { ComponentProps } from 'svelte';
-import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  writeFileSync(join(fixture, 'consumer.ts'), `import type { ComponentProps, Snippet } from 'svelte';
+import { createAttachmentKey, type Attachment } from 'svelte/attachments';
+import type { HTMLDialogAttributes } from 'svelte/elements';
+import { Button, Checkbox, Dialog, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
 
 const button: ComponentProps<typeof Button> = {
   variant: 'outline',
@@ -138,6 +142,63 @@ const button: ComponentProps<typeof Button> = {
   formaction: '/save',
   onclick: (event) => event.currentTarget.form?.checkValidity()
 };
+const dialogInvokers: ComponentProps<typeof Button>[] = [
+  { type: 'button', command: 'show-modal', commandfor: 'dlg-confirm' },
+  { type: 'button', command: 'close', commandfor: 'dlg-confirm' },
+  { type: 'button', command: 'request-close', commandfor: 'dlg-confirm' }
+];
+const popoverInvokers: ComponentProps<typeof Button>[] = [
+  { type: 'button', popovertarget: 'menu', popovertargetaction: 'toggle' },
+  { type: 'button', popovertarget: 'menu', popovertargetaction: 'show' },
+  { type: 'button', popovertarget: 'menu', popovertargetaction: 'hide' }
+];
+// @ts-expect-error commandfor refers to an element ID
+const invalidCommandTarget: ComponentProps<typeof Button> = { commandfor: 123 };
+// @ts-expect-error popovertarget refers to an element ID
+const invalidPopoverTarget: ComponentProps<typeof Button> = { popovertarget: 123 };
+// @ts-expect-error popovertargetaction is limited to toggle, show and hide
+const invalidPopoverAction: ComponentProps<typeof Button> = { popovertargetaction: 'open' };
+declare const dialogChildren: Snippet;
+const capture: Attachment<HTMLDialogElement> = (node) => {
+  node.returnValue = '';
+  return () => { node.returnValue = ''; };
+};
+const onDialogEvent: NonNullable<HTMLDialogAttributes['onclose']> = (event) => {
+  const native: Event = event;
+  const dialog: HTMLDialogElement = event.currentTarget;
+  void [native, dialog.returnValue];
+};
+const onDialogToggle: NonNullable<HTMLDialogAttributes['ontoggle']> = (event) => {
+  const native: ToggleEvent = event;
+  const dialog: HTMLDialogElement = event.currentTarget;
+  void [native.newState, dialog.returnValue];
+};
+const dialog: ComponentProps<typeof Dialog>[] = [
+  { 'aria-label': 'Inspector', open: null, closedby: 'any', [createAttachmentKey()]: capture },
+  { 'aria-labelledby': 'title', open: true, closedby: 'closerequest', children: dialogChildren },
+  { open: false, closedby: 'none', oncancel: onDialogEvent, onclose: onDialogEvent,
+    onbeforetoggle: onDialogToggle, ontoggle: onDialogToggle },
+  { closedby: null }
+];
+// @ts-expect-error tabindex is invalid on dialog
+const invalidDialogTabindex: ComponentProps<typeof Dialog> = { tabindex: 0 };
+// @ts-expect-error Dialog excludes the competing popover mode
+const invalidDialogPopover: ComponentProps<typeof Dialog> = { popover: 'auto' };
+// @ts-expect-error native modality supplies this state
+const invalidDialogAriaModal: ComponentProps<typeof Dialog> = { 'aria-modal': 'true' };
+// @ts-expect-error use an attachment to obtain the element
+const invalidDialogRef: ComponentProps<typeof Dialog> = { ref: () => {} };
+// @ts-expect-error closedby is limited to the native keywords
+const invalidDialogClosedBy: ComponentProps<typeof Dialog> = { closedby: 'escape' };
+// @ts-expect-error legacy event directive keys are excluded
+const invalidDialogLegacyClose: ComponentProps<typeof Dialog> = { 'on:close': onDialogEvent };
+// @ts-expect-error native dialog state cannot be bound through the component
+const invalidDialogBinding: ComponentProps<typeof Dialog> = { 'bind:open': true };
+// @ts-expect-error the callback receives a native dialog target
+const invalidDialogEventTarget: ComponentProps<typeof Dialog> = { onclose: (event: Event & { currentTarget: HTMLInputElement }) => {} };
+const captureInput: Attachment<HTMLInputElement> = (node) => { node.select(); };
+// @ts-expect-error forwarded attachments receive a native dialog
+const invalidDialogAttachment: ComponentProps<typeof Dialog> = { [createAttachmentKey()]: captureInput };
 const input: ComponentProps<typeof Input> = {
   type: 'email',
   autocomplete: 'email',
@@ -242,6 +303,21 @@ const invalidSeparatorAriaOrientation: ComponentProps<typeof Separator> = { 'ari
 const invalidSeparatorRole: ComponentProps<typeof Separator> = { role: 'presentation' };
 void [
   button,
+  dialogInvokers,
+  popoverInvokers,
+  invalidCommandTarget,
+  invalidPopoverTarget,
+  invalidPopoverAction,
+  dialog,
+  invalidDialogTabindex,
+  invalidDialogPopover,
+  invalidDialogAriaModal,
+  invalidDialogRef,
+  invalidDialogClosedBy,
+  invalidDialogLegacyClose,
+  invalidDialogBinding,
+  invalidDialogEventTarget,
+  invalidDialogAttachment,
   input,
   checkbox,
   radio,
@@ -274,13 +350,38 @@ void [
 `);
   writeFileSync(join(fixture, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true },
-    include: ['consumer.ts']
+    include: ['*.ts', '*.svelte']
   }));
-  execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', fixture], { stdio: 'inherit' });
+  writeFileSync(join(fixture, 'styles.d.ts'), "declare module '@saku0512/svlix/styles.css';\n");
+
+  const docs = readFileSync(join(root, 'docs/components.md'), 'utf8')
+    .replaceAll('\r\n', '\n')
+    .split(/^## /m);
+  const documentedComponents = [['Dialog', 2]];
+  const exampleNames = [];
+  for (const [name, count] of documentedComponents) {
+    const section = docs.find((section) => section.startsWith(name + '\n'));
+    assert.ok(section, `Missing documentation section for ${name}`);
+    const examples = [...section.matchAll(/^```svelte\n([\s\S]*?)^```[ \t]*$/gm)];
+    assert.equal(examples.length, count, `${name} must have ${count} standalone Svelte examples`);
+    for (const [index, [, source]] of examples.entries()) {
+      const file = name + 'Example' + (index + 1);
+      exampleNames.push(file);
+      writeFileSync(join(fixture, file + '.svelte'), source);
+    }
+  }
+  const exampleImports = exampleNames.map((name) => `  import ${name} from './${name}.svelte';`).join('\n');
+  const exampleMarkup = exampleNames.map((name) => `<${name} />`).join('\n');
   writeFileSync(join(fixture, 'index.html'), '<div id="app"></div><script type="module" src="/main.js"></script>');
   writeFileSync(join(fixture, 'main.js'), "import '@saku0512/svlix';\nimport '@saku0512/svlix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
   writeFileSync(join(fixture, 'App.svelte'), `<script lang="ts">
-  import { Button, Checkbox, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Input, Label, Radio, RadioGroup, Separator } from '@saku0512/svlix';
+  import type { Attachment } from 'svelte/attachments';
+${exampleImports}
+  const captureDialog: Attachment<HTMLDialogElement> = (node) => {
+    node.dataset.fixture = 'attached';
+    return () => { delete node.dataset.fixture; };
+  };
   let email = $state('');
   let size = $state('m');
   let toppings = $state<string[]>([]);
@@ -309,8 +410,62 @@ void [
   </RadioGroup>
   <Separator orientation="vertical" decorative />
   <Button variant="outline">Submit</Button>
+  <Button type="button" disabled>Disabled</Button>
+  <Button type="button" variant="secondary" command="show-modal" commandfor="dlg-confirm">Review</Button>
+  <Button type="button" variant="ghost" command="request-close" commandfor="dlg-confirm">Request close</Button>
+  <Button type="button" command="close" commandfor="dlg-confirm">Close</Button>
+  <Button type="button" popovertarget="menu" popovertargetaction="toggle">Toggle</Button>
+  <Button type="button" popovertarget="menu" popovertargetaction="show">Show</Button>
+  <Button type="button" popovertarget="menu" popovertargetaction="hide">Hide</Button>
 </form>
+<Dialog
+  id="dlg-confirm"
+  aria-label="Confirmation"
+  closedby="closerequest"
+  open={null}
+  oncancel={(event) => { if (event.currentTarget.returnValue) event.preventDefault(); }}
+  onclose={(event) => { event.currentTarget.dataset.result = event.currentTarget.returnValue; }}
+  onbeforetoggle={(event) => { event.currentTarget.dataset.next = event.newState; }}
+  ontoggle={(event) => { event.currentTarget.dataset.previous = event.oldState; }}
+  {@attach captureDialog}
+>Confirmation</Dialog>
+${exampleMarkup}
 `);
+  execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', fixture], { stdio: 'inherit' });
+  const checkArgs = [
+    join(root, 'node_modules/svelte-check/bin/svelte-check'),
+    '--workspace', '.', '--tsconfig', './tsconfig.json', '--output', 'machine'
+  ];
+  execFileSync(process.execPath, checkArgs, { cwd: fixture, stdio: 'inherit' });
+  const negativeFixtures = [{
+    name: 'InvalidDialog.svelte',
+    source: `<script lang="ts">
+  import { Dialog } from '@saku0512/svlix';
+  let flag = $state(false);
+</script>
+
+<Dialog aria-label="Invalid binding" bind:open={flag} /> <!-- expected-error -->
+`,
+    message: /Cannot bind to non-bindable property|bindable|Property 'open' does not exist/
+  }];
+  for (const { name, source, message } of negativeFixtures) {
+    const line = source.split('\n').findIndex((text) => text.includes('<!-- expected-error -->')) + 1;
+    const file = join(fixture, name);
+    writeFileSync(file, source);
+    try {
+      const result = spawnSync(process.execPath, checkArgs, { cwd: fixture, encoding: 'utf8' });
+      assert.ifError(result.error);
+      const output = result.stdout + result.stderr;
+      const diagnostics = output.split('\n').filter((text) => /\b(?:ERROR|WARNING) "/.test(text));
+      assert.equal(result.status, 1, output);
+      assert.equal(diagnostics.length, 1, output);
+      assert.ok(diagnostics[0].includes(`ERROR "${name}" ${line}:`), output);
+      assert.match(diagnostics[0], message, output);
+      console.log(`Rejected invalid binding at ${name}:${line}.`);
+    } finally {
+      rmSync(file, { force: true });
+    }
+  }
   await build({ root: fixture, configFile: false, plugins: [svelte()], build: { outDir: resolve(fixture, 'output') } });
   console.log(`External Svelte ${installedSvelte.version} consumer build passed.`);
 } finally {

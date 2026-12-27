@@ -1,7 +1,9 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments';
   import {
     Button,
     Checkbox,
+    Dialog,
     Input,
     Label,
     Radio,
@@ -58,6 +60,100 @@
     autofocus: true,
     contenteditable: 'true'
   };
+
+  let inspectorOpen = $state(true);
+  let inactiveDialogOpen = $state<boolean | null>(null);
+  let showDialogReview = $state(true);
+  let mountDialog = $state(true);
+  let dialogNode = $state.raw<HTMLDialogElement>();
+  let dialogCleanups = $state(0);
+  let dialogOutsideClicks = $state(0);
+  let cancelDialogRequest = $state(false);
+  let cancelDialogOpening = $state(false);
+  let cancelDialogCommand = $state(false);
+  let cancelDialogSubmit = $state(false);
+  let dialogSubmits = $state(0);
+  let dialogResets = $state(0);
+  const closePolicies = [null, 'any', 'closerequest', 'none'] as const;
+  let closePolicy = $state<(typeof closePolicies)[number]>(null);
+
+  const captureInspector: Attachment<HTMLDialogElement> = (node) => {
+    node.dataset.openAtAttachment = String(node.open);
+  };
+
+  const untypedDialogSpread: Record<string, unknown> = {
+    tabIndex: 0,
+    PoPoVeR: 'auto',
+    OPEN: true,
+    'ARIA-MODAL': 'false'
+  };
+  const dialogEvents = $state<{
+    listener: string;
+    type: string;
+    identity: number;
+    target: string;
+    currentTarget: string;
+    cancelable: boolean;
+    canceled: boolean;
+    open: boolean;
+    modal: boolean;
+    value: string;
+    transition: string | null;
+  }[]>([]);
+  const dialogEventIds = new WeakMap<Event, number>();
+  let dialogEventId = 0;
+  function recordDialogEvent(listener: string, event: Event & { currentTarget: HTMLDialogElement }) {
+    const node = event.currentTarget;
+    let identity = dialogEventIds.get(event);
+    if (identity === undefined) dialogEventIds.set(event, (identity = ++dialogEventId));
+    dialogEvents.push({
+      listener,
+      type: event.type,
+      identity,
+      target: event.target instanceof HTMLElement ? event.target.id : '',
+      currentTarget: node.id,
+      cancelable: event.cancelable,
+      canceled: event.defaultPrevented,
+      open: node.open,
+      modal: node.matches(':modal'),
+      value: node.returnValue,
+      transition: 'oldState' in event && 'newState' in event
+        ? `${event.oldState}:${event.newState}` : null
+    });
+  }
+
+  const captureDialog: Attachment<HTMLDialogElement> = (node) => {
+    dialogNode = node;
+    // Register before the callback's bubble phase without changing the event.
+    const observe = (event: Event) => {
+      if (event.currentTarget === node) {
+        recordDialogEvent('native', event as Event & { currentTarget: HTMLDialogElement });
+      }
+    };
+    const command = (event: Event) => {
+      if (cancelDialogCommand) event.preventDefault();
+      observe(event);
+    };
+    const types = ['beforetoggle', 'toggle', 'cancel', 'close'];
+    for (const type of types) node.addEventListener(type, observe, true);
+    node.addEventListener('command', command);
+    return () => {
+      for (const type of types) node.removeEventListener(type, observe, true);
+      node.removeEventListener('command', command);
+      dialogNode = undefined;
+      dialogCleanups += 1;
+    };
+  };
+
+  function onDialogCancel(event: Event & { currentTarget: HTMLDialogElement }) {
+    if (cancelDialogRequest) event.preventDefault();
+    recordDialogEvent('callback', event);
+  }
+
+  function onDialogBeforeToggle(event: ToggleEvent & { currentTarget: HTMLDialogElement }) {
+    if (cancelDialogOpening && event.newState === 'open') event.preventDefault();
+    recordDialogEvent('callback', event);
+  }
 </script>
 
 <section data-svelix-theme="light">
@@ -702,7 +798,119 @@
   <Separator id="dark-separator" />
 </section>
 
+<section aria-label="Dialog fixtures">
+  <button id="dlg-outside" type="button" onclick={() => (dialogOutsideClicks += 1)}>Outside</button>
+  {#if showDialogReview}
+    <Button id="dlg-review" type="button" command="show-modal" commandfor="dlg-confirm">Review</Button>
+  {/if}
+  <button id="dlg-review-native" type="button" command="show-modal" commandfor="dlg-confirm">Native review</button>
+  <button id="dlg-remove-review" type="button" onclick={() => (showDialogReview = !showDialogReview)}>Remove review</button>
+  <button id="dlg-toggle-initial" type="button" onclick={() => {
+    inspectorOpen = !inspectorOpen;
+    inactiveDialogOpen = true;
+  }}>Change initial props</button>
+  <button id="dlg-remount" type="button" onclick={() => (mountDialog = !mountDialog)}>Toggle confirmation</button>
+  <button id="dlg-veto-cancel" type="button" onclick={() => (cancelDialogRequest = !cancelDialogRequest)}>Veto cancel</button>
+  <button id="dlg-veto-opening" type="button" onclick={() => (cancelDialogOpening = !cancelDialogOpening)}>Veto opening</button>
+  <button id="dlg-veto-command" type="button" onclick={() => (cancelDialogCommand = !cancelDialogCommand)}>Veto command</button>
+  <button id="dlg-veto-submit" type="button" onclick={() => (cancelDialogSubmit = !cancelDialogSubmit)}>Veto submit</button>
+  <button id="dlg-clear-events" type="button" onclick={() => (dialogEvents.length = 0)}>Clear events</button>
+  <button id="dlg-enable-backdrop" type="button" onclick={() => document.getElementById('dlg-confirm')?.classList.add('confirm')}>Override backdrop</button>
+
+  {#if mountDialog}
+    <Dialog
+      id="dlg-confirm"
+      class="dialog-fixture"
+      style="--fixture-dialog: forwarded"
+      data-dialog-kind="confirmation"
+      aria-labelledby="dlg-title"
+      aria-describedby="dlg-description"
+      {...untypedDialogSpread}
+      oncancel={onDialogCancel}
+      onclose={(event) => {
+        recordDialogEvent('callback', event);
+        if (!showDialogReview) document.getElementById('dlg-outside')?.focus();
+      }}
+      onbeforetoggle={onDialogBeforeToggle}
+      ontoggle={(event) => recordDialogEvent('callback', event)}
+      {@attach captureDialog}
+    >
+      <h2 id="dlg-title">Confirm deletion</h2>
+      <p id="dlg-description">This action removes the document.</p>
+      <Button id="dlg-cancel" type="button" autofocus onclick={() => dialogNode?.close()}>Cancel</Button>
+      <button id="dlg-native-close" type="button" command="close" commandfor="dlg-confirm" value="native-result">Native close</button>
+      <Button id="dlg-request-close" type="button" command="request-close" commandfor="dlg-confirm" value="button-result">Request close</Button>
+    </Dialog>
+  {/if}
+  <output id="dlg-state">{JSON.stringify({
+    attached: dialogNode?.id ?? 'undefined',
+    cleanups: dialogCleanups,
+    outside: dialogOutsideClicks,
+    events: dialogEvents
+  })}</output>
+
+  <Dialog id="dlg-inspector" style="position: relative; margin: 0" aria-label="Inspector" data-updated={inspectorOpen} open={inspectorOpen} {@attach captureInspector}>
+    <button id="dlg-inspector-action" type="button">Inspector action</button>
+  </Dialog>
+  <Dialog id="dlg-initial-null" aria-label="Initially null" open={inactiveDialogOpen} />
+  <Dialog id="dlg-initial-false" aria-label="Initially false" open={false} />
+
+  <Dialog id="dlg-form-dialog" aria-label="Dialog form">
+    <form
+      id="dlg-form"
+      method="dialog"
+      onreset={() => (dialogResets += 1)}
+      onsubmit={(event) => {
+        dialogSubmits += 1;
+        if (cancelDialogSubmit) event.preventDefault();
+      }}
+    >
+      <label for="dlg-form-value">Name</label>
+      <input id="dlg-form-value" name="name" required />
+      <Button id="dlg-form-submit" type="submit" value="accepted">Apply</Button>
+    </form>
+  </Dialog>
+  <output id="dlg-form-state">{JSON.stringify({ submits: dialogSubmits, resets: dialogResets })}</output>
+
+  <button id="dlg-peer-review" type="button" command="show-modal" commandfor="dlg-peer">Review before native dialog</button>
+  <dialog id="dlg-peer" aria-label="Native dialog"><button id="dlg-peer-action" type="button">Native action</button></dialog>
+  {#each closePolicies as policy (policy)}
+    <button id={`dlg-policy-${policy}`} type="button" onclick={() => (closePolicy = policy)}>
+      Apply {policy ?? 'default'} close policy
+    </button>
+  {/each}
+  <Dialog id="dlg-policy" aria-label="Close policy" closedby={closePolicy}>
+    <button type="button">Policy action</button>
+  </Dialog>
+</section>
+
+<section>
+  <Dialog id="dlg-light" aria-label="Light dialog" />
+  <section data-svelix-theme="dark">
+    <Dialog id="dlg-dark" aria-label="Dark dialog" />
+    <section data-svelix-theme="light">
+      <Dialog id="dlg-nested-light" aria-label="Nested light dialog" />
+    </section>
+    <Dialog id="dlg-token" aria-label="Token override" style="--svelix-background: rgb(124 58 237)" />
+    <Dialog id="dlg-class" class="consumer-dialog" aria-label="Class override" />
+    <dialog id="dlg-host" aria-label="Plain adjacent dialog"></dialog>
+  </section>
+  <div id="dlg-anonymous"><Dialog aria-label="Anonymous dialog" /></div>
+  <Dialog id="dlg-overflow" aria-label="Large dialog">
+    <div style="inline-size: 100rem; block-size: 100rem">Large content</div>
+    <button id="dlg-overflow-end" type="button">End of large content</button>
+  </Dialog>
+</section>
+
 <style>
+  :global(.consumer-dialog) {
+    background-color: rgb(4 120 87);
+  }
+
+  :global(.confirm::backdrop) {
+    background-color: rgb(4 120 87 / 60%);
+  }
+
   :global(.consumer-button) {
     background-color: rgb(4 120 87);
     color: white;

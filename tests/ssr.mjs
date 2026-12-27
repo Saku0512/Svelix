@@ -1,5 +1,5 @@
 // Verifies server-side rendering (svelte/server) and client hydration (svelte)
-// across all six Svelix component areas in real headless Chrome without
+// across Svelix components in real headless Chrome without
 // hydration warnings, runtime errors, or DOM node replacement.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -87,7 +87,7 @@ try {
   const clientEntry = join(entryDir, 'entry-client.js');
   writeFileSync(
     clientEntry,
-    `import { hydrate } from 'svelte';\nimport App from ${appPath};\nhydrate(App, { target: document.getElementById('app'), props: { initialEmail: 'ada@example.com' } });\n`
+    `import { hydrate } from 'svelte';\nimport App from ${appPath};\nwindow.__hydrateNow = () => {\n  delete window.__hydrateNow;\n  hydrate(App, { target: document.getElementById('app'), props: { initialEmail: 'ada@example.com' } });\n};\n`
   );
 
   await build({
@@ -116,6 +116,20 @@ try {
   assert.match(firstRender.body, /<fieldset[^>]*id="ssr-plan-group"[\s\S]*?<legend[^>]*>Billing plan<\/legend>/);
   assert.match(firstRender.body, /<hr[^>]*id="ssr-sep-dynamic"[^>]*data-svelix-orientation="vertical"[^>]*aria-orientation="vertical"/);
   assert.match(firstRender.body, /<hr[^>]*id="ssr-sep-decorative"[^>]*aria-hidden="true"/);
+
+  const dialogTag = (id) => {
+    const tag = [...firstRender.body.matchAll(/<dialog\b[^>]*>/g)]
+      .map(([tag]) => tag).find((tag) => tag.includes('id="' + id + '"'));
+    assert.ok(tag, `SSR markup must contain dialog #${id}`);
+    return tag;
+  };
+  assert.match(dialogTag('ssr-confirm'), / data-svelix-ssr=""/);
+  assert.doesNotMatch(dialogTag('ssr-confirm'), / open(?:[=\s>])/);
+  assert.match(dialogTag('ssr-inspector'), / open(?:[=\s>])/);
+  assert.match(dialogTag('ssr-dialog-collision'), / data-svelix-ssr="user"/);
+  assert.match(dialogTag('ssr-dialog-collision'), / data-svelix-ssr-x=""/);
+  assert.match(firstRender.body, /<output id="ssr-dialog-attachments">0<\/output>/);
+  assert.doesNotMatch(firstRender.body, /data-captured-dialog/);
 
   const unnamedMatches = [
     ...firstRender.body.matchAll(/<input[^>]*id="ssr-unnamed-(?:light|dark)"[^>]*name="([^"]+)"/g)
@@ -148,7 +162,10 @@ try {
       unnamedLight: document.getElementById('ssr-unnamed-light'),
       unnamedName: document.getElementById('ssr-unnamed-light')?.name ?? '',
       label: document.getElementById('ssr-label'),
-      separator: document.getElementById('ssr-sep-dynamic')
+      separator: document.getElementById('ssr-sep-dynamic'),
+      confirm: document.getElementById('ssr-confirm'),
+      inspector: document.getElementById('ssr-inspector'),
+      dialogCollision: document.getElementById('ssr-dialog-collision')
     };
   </script>
   <script type="module" src="./entry-client.js"></script>
@@ -299,14 +316,55 @@ try {
   };
 
   await send('Runtime.enable');
-  await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  const waitFor = async (description, condition) => {
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      if (await evaluate(condition)) return;
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+    }
+    assert.fail(`SSR fixture timed out waiting for ${description}`);
+  };
+  const navigateBeforeHydration = async (scenario) => {
+    const url = `http://127.0.0.1:${port}/?scenario=${scenario}`;
+    await send('Page.navigate', { url });
+    await waitFor('hydrate function', `location.href === ${JSON.stringify(url)} && typeof window.__hydrateNow === 'function'`);
+    assert.equal(await evaluate('document.body.dataset.hydrated'), undefined);
+  };
+  const hydrateNow = async () => {
+    await evaluate('window.__hydrateNow()');
+    await waitFor('hydration', "document.body?.dataset.hydrated === 'true'");
+    assert.equal(await evaluate('typeof window.__hydrateNow'), 'undefined');
+  };
+  const parsedDialogState = () => evaluate(`(() => {
+    const { confirm, inspector, dialogCollision } = window.__ssrSnapshot;
+    return [confirm.open, confirm.matches(':modal'), inspector.open, inspector.matches(':modal'),
+      confirm.getAttribute('data-svelix-ssr'), dialogCollision.getAttribute('data-svelix-ssr'),
+      dialogCollision.getAttribute('data-svelix-ssr-x'), document.activeElement.tagName,
+      document.getElementById('ssr-dialog-attachments').value];
+  })()`);
+  const assertHydratedDialogNodes = async () => {
+    assert.deepEqual(await evaluate(`(() => {
+      const { confirm, inspector, dialogCollision } = window.__ssrSnapshot;
+      return [
+        document.getElementById('ssr-confirm') === confirm,
+        document.getElementById('ssr-inspector') === inspector,
+        document.getElementById('ssr-dialog-collision') === dialogCollision,
+        confirm.hasAttribute('data-svelix-ssr'),
+        inspector.hasAttribute('data-svelix-ssr'),
+        dialogCollision.getAttribute('data-svelix-ssr'),
+        dialogCollision.hasAttribute('data-svelix-ssr-x'),
+        confirm.dataset.capturedDialog,
+        inspector.dataset.capturedDialog,
+        document.getElementById('ssr-dialog-attachments').value
+      ];
+    })()`), [true, true, true, false, false, 'user', false, 'true', 'true', '2']);
+  };
 
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    if (await evaluate(`document.body?.dataset.hydrated === 'true'`)) break;
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
-  }
-  assert.equal(await evaluate(`document.body?.dataset.hydrated`), 'true', 'SSR fixture did not hydrate');
+  await navigateBeforeHydration('ordinary');
+  assert.deepEqual(await parsedDialogState(), [false, false, true, false, '', 'user', '', 'BODY', '0']);
+  await hydrateNow();
+  await assertHydratedDialogNodes();
+  assert.deepEqual(await parsedDialogState(), [false, false, true, false, null, 'user', null, 'BODY', '2']);
   assert.deepEqual(diagnostics, [], 'hydration produced unexpected warnings or errors');
 
   // Prove DOM nodes were hydrated in place rather than destroyed and re-created,
@@ -431,6 +489,101 @@ try {
       [ssrGeneratedRadioName]: 'light'
     }
   });
+
+  const ssrDialogEvents = () => evaluate("JSON.parse(document.getElementById('ssr-dialog-events').value)");
+  const activateDialogButton = async (id, method) => {
+    await evaluate(`document.getElementById(${JSON.stringify(id)}).focus()`);
+    if (await evaluate("'commandForElement' in HTMLButtonElement.prototype")) {
+      const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    } else {
+      console.log('SSR dialog invoker commands unavailable; invoking native methods before and after hydration.');
+      await evaluate(`window.__ssrSnapshot.confirm.${method}()`);
+    }
+  };
+
+  try {
+    await navigateBeforeHydration('early-modal');
+    assert.deepEqual(await parsedDialogState(), [false, false, true, false, '', 'user', '', 'BODY', '0']);
+    const toggleSupported = await evaluate(`(() => {
+      const node = window.__ssrSnapshot.confirm;
+      window.__earlyDialogEvents = [];
+      for (const type of ['command', 'beforetoggle', 'toggle', 'close']) {
+        node.addEventListener(type, (event) => window.__earlyDialogEvents.push(event.type));
+      }
+      return 'ontoggle' in node;
+    })()`);
+    await activateDialogButton('ssr-review', 'showModal');
+    await waitFor('early modal and native event delivery', `window.__ssrSnapshot.confirm.matches(':modal') &&
+      (${toggleSupported} ? window.__earlyDialogEvents.includes('toggle') : true)`);
+    assert.equal(await evaluate('document.activeElement.id'), 'ssr-dialog-cancel');
+    const earlyEvents = await evaluate('window.__earlyDialogEvents');
+    const expectedOpeningEvents = [
+      ...(await evaluate("'commandForElement' in HTMLButtonElement.prototype") ? ['command'] : []),
+      ...(toggleSupported ? ['beforetoggle', 'toggle'] : [])
+    ];
+    assert.deepEqual(earlyEvents, expectedOpeningEvents);
+    await hydrateNow();
+    await assertHydratedDialogNodes();
+    await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.deepEqual(await evaluate(`[
+      window.__ssrSnapshot.confirm.matches(':modal'), document.activeElement.id, window.__earlyDialogEvents
+    ]`), [true, 'ssr-dialog-cancel', earlyEvents]);
+    assert.deepEqual(await ssrDialogEvents(), [], 'hydration must not replay events');
+
+    await activateDialogButton('ssr-dialog-cancel', 'close');
+    const closeEventCount = toggleSupported ? 3 : 1;
+    await waitFor('post-hydration close events',
+      `JSON.parse(document.getElementById('ssr-dialog-events').value).length >= ${closeEventCount}`);
+    assert.equal(await evaluate('window.__ssrSnapshot.confirm.open'), false);
+    assert.equal(await evaluate('document.activeElement.id'), 'ssr-review');
+    const closeEvents = await ssrDialogEvents();
+    assert.deepEqual([...closeEvents].sort(), toggleSupported ? ['beforetoggle', 'close', 'toggle'] : ['close']);
+    if (toggleSupported) assert.equal(closeEvents[0], 'beforetoggle');
+    assert.deepEqual(closeEvents, await evaluate(
+      `window.__earlyDialogEvents.slice(${earlyEvents.length}).filter((type) => type !== 'command')`
+    ), 'the close and toggle callbacks must follow native delivery order');
+    await activateDialogButton('ssr-review', 'showModal');
+    if (toggleSupported) {
+      await waitFor('post-hydration reopen events',
+        `JSON.parse(document.getElementById('ssr-dialog-events').value).length >= ${closeEventCount + 2}`);
+    }
+    assert.equal(await evaluate("window.__ssrSnapshot.confirm.matches(':modal')"), true);
+    assert.deepEqual(await ssrDialogEvents(), [...closeEvents, ...(toggleSupported ? ['beforetoggle', 'toggle'] : [])]);
+    assert.equal(await evaluate('document.activeElement.id'), 'ssr-dialog-cancel');
+
+    await navigateBeforeHydration('early-modeless-close');
+    assert.deepEqual(await parsedDialogState(), [false, false, true, false, '', 'user', '', 'BODY', '0']);
+    await evaluate(`new Promise((resolve) => {
+      const node = document.getElementById('ssr-inspector');
+      node.addEventListener('close', resolve, { once: true });
+      node.close();
+    })`);
+    await hydrateNow();
+    await assertHydratedDialogNodes();
+    assert.deepEqual(await parsedDialogState(), [false, false, false, false, null, 'user', null, 'BODY', '2']);
+    const mountInspector = "document.getElementById('ssr-mount-inspector')";
+    await evaluate(`${mountInspector}.focus(); ${mountInspector}.click()`);
+    await waitFor('fresh inspector markup', "document.getElementById('ssr-fresh-inspector') !== null");
+    const freshState = () => evaluate(`(() => {
+      const fresh = document.getElementById('ssr-fresh-inspector');
+      const collision = window.__ssrSnapshot.dialogCollision;
+      return [fresh.open, fresh.matches(':modal'), fresh.hasAttribute('data-svelix-ssr'),
+        collision.getAttribute('data-svelix-ssr'), collision.hasAttribute('data-svelix-ssr-x'),
+        document.activeElement.id, window.__ssrSnapshot.inspector.open];
+    })()`);
+    assert.deepEqual(await freshState(), [true, false, false, 'user', false, 'ssr-mount-inspector', false]);
+    await evaluate(`${mountInspector}.click()`);
+    await waitFor('fresh inspector removal', "document.getElementById('ssr-fresh-inspector') === null");
+    await evaluate(`${mountInspector}.click()`);
+    await waitFor('fresh inspector remount', "document.getElementById('ssr-fresh-inspector') !== null");
+    assert.deepEqual(await freshState(), [true, false, false, 'user', false, 'ssr-mount-inspector', false]);
+    assert.deepEqual(await ssrDialogEvents(), []);
+  } catch (error) {
+    error.message = `[dialog: early modal] ${error.message}`;
+    throw error;
+  }
 
   assert.deepEqual(diagnostics, [], 'post-hydration interactions produced unexpected warnings or errors');
   console.log(`SSR and hydration fixture passed in ${executable}.`);

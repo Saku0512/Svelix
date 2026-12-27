@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import {
     Button,
     Checkbox,
+    Dialog,
     Input,
     Label,
     Radio,
@@ -22,6 +24,15 @@
   let mode = $state<string | null>('light');
   let sepOrientation = $state<'horizontal' | 'vertical'>('vertical');
   let sepDecorative = $state(false);
+
+  let freshInspector = $state(false);
+  let dialogAttachments = $state(0);
+  let dialogEvents = $state<string[]>([]);
+  const captureDialog: Attachment<HTMLDialogElement> = (node) => {
+    untrack(() => { dialogAttachments += 1; });
+    node.dataset.capturedDialog = String(!node.hasAttribute('data-svelix-ssr'));
+    return () => { delete node.dataset.capturedDialog; };
+  };
 
   onMount(() => {
     document.body.dataset.hydrated = 'true';
@@ -86,4 +97,27 @@
   <output id="ssr-partial-out">{String(partial)}</output>
   <output id="ssr-plan-out">{JSON.stringify(plan)}</output>
   <output id="ssr-mode-out">{JSON.stringify(mode)}</output>
+
+  <Button id="ssr-review" type="button" command="show-modal" commandfor="ssr-confirm">Review</Button>
+  <Dialog
+    id="ssr-confirm"
+    aria-labelledby="ssr-confirm-label"
+    onbeforetoggle={(event) => dialogEvents.push(event.type)}
+    ontoggle={(event) => dialogEvents.push(event.type)}
+    onclose={(event) => dialogEvents.push(event.type)}
+    {@attach captureDialog}
+  >
+    <h2 id="ssr-confirm-label">Confirm deletion</h2>
+    <Button id="ssr-dialog-cancel" type="button" autofocus command="close" commandfor="ssr-confirm">Cancel</Button>
+  </Dialog>
+  <Dialog id="ssr-inspector" aria-label="Inspector" open data-updated={freshInspector} style="position: relative; margin: 0" {@attach captureDialog}>
+    <Button id="ssr-inspector-close" type="button" command="close" commandfor="ssr-inspector">Close inspector</Button>
+  </Dialog>
+  <Dialog id="ssr-dialog-collision" aria-label="Marker collision" data-svelix-ssr="user" data-updated={freshInspector} />
+  <Button id="ssr-mount-inspector" type="button" onclick={() => (freshInspector = !freshInspector)}>Toggle new inspector</Button>
+  {#if freshInspector}
+    <Dialog id="ssr-fresh-inspector" aria-label="New inspector" open style="position: relative; margin: 0" />
+  {/if}
+  <output id="ssr-dialog-attachments">{dialogAttachments}</output>
+  <output id="ssr-dialog-events">{JSON.stringify(dialogEvents)}</output>
 </main>
