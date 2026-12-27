@@ -57,6 +57,7 @@ See the [component API and examples](https://github.com/Saku0512/Svelix/blob/mai
 | Guide | Contents |
 | --- | --- |
 | [Documentation index](https://github.com/Saku0512/Svelix/blob/main/docs/README.md) | All user and contributor documentation. |
+| [Roadmap](https://github.com/Saku0512/Svelix/blob/main/docs/roadmap.md) | Planned component, compiler, documentation, and qualification milestones through v1.0.0. |
 | [Components](https://github.com/Saku0512/Svelix/blob/main/docs/components.md) | Complete API reference and examples for every public component. |
 | [Theming](https://github.com/Saku0512/Svelix/blob/main/docs/theming.md) | CSS import, theme scopes, tokens, overrides, focus, and reduced motion. |
 | [Accessibility](https://github.com/Saku0512/Svelix/blob/main/docs/accessibility.md) | Automated coverage, consumer responsibilities, and manual checks. |

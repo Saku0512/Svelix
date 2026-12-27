@@ -8,6 +8,7 @@ Svelix documentation is organized by task so the project README can stay focused
 - [Theming](theming.md) — stylesheet setup, theme scopes, tokens, overrides, focus, and reduced motion.
 - [Accessibility](accessibility.md) — automated coverage, consumer responsibilities, and manual verification.
 - [Compatibility](compatibility.md) — verified framework, toolchain, SSR, browser, TypeScript, and Node.js scope.
+- [Roadmap](roadmap.md) — v1 component, compiler, documentation, and qualification milestones.
 
 ## Contributor and release guides
 
