@@ -38,14 +38,19 @@ type TextareaProps = Omit<HTMLTextareaAttributes, ValueKeys | 'children'> & {
 
 Only `value` is bindable. `value` and `defaultValue` both default to absent. Use the exact spelling `defaultValue`. No lowercase alias, `bind:defaultValue`, numeric or object value. The union requires a known selection mode. Use distinct Svelte branches to switch between compact, larger single and multiple modes so each receives the correct model and a fresh reset baseline.
 
-Only a **larger single list** supports a nullable `value`, `bind:value` or `defaultValue`. Its explicit `size` must serialize as a valid positive HTML integer and yield a [native display size](https://html.spec.whatwg.org/multipage/form-elements.html#concept-select-size) greater than one from SSR through hydration and reset. TypeScript requires a number for this branch. The consumer must satisfy the HTML constraint. Forward `size` normally without rounding, clamping or substituting a fallback.
+Forward the native `size` attribute even when its value is invalid. Do not round, clamp or substitute a fallback. For a single select, distinguish the forwarded attribute from the [native display size](https://html.spec.whatwg.org/multipage/form-elements.html#concept-select-size) the browser derives from it.
 
-| Single-select `size` | Nullable selection |
-| --- | --- |
-| `size={2}` or `size={3}` | Supported. These valid integers produce a larger list. |
-| Omitted, `undefined`, `null` or `size={1}` | Unsupported. The native display size is one. |
-| `size={1.5}` or `size={2.5}` | Unsupported. Both are invalid HTML integers. The parser can read the integer prefix, so `1.5` can yield a compact control. |
-| `size={0}`, `size={-1}`, `size={NaN}` or `size={Infinity}` | Unsupported. None supplies a valid positive HTML integer. |
+- **Unbound** usage preserves native selection and deselection for every forwarded size. With one-way string `value` or `defaultValue`, apply the matching option as usual. A user can leave the DOM with no selection wherever the browser allows it. This requires no write to the parent. Read `selectedIndex` in the native callback.
+- **Two-way** `bind:value` requires the parent model to represent every possible native selection. Only a compact single select with display size one supports a string-only binding. A **larger single list** requires an explicit `size` that serializes as a valid positive HTML integer and yields a display size greater than one. Only this mode permits nullable `value` and `defaultValue` and its binding must accept `string | null`.
+- Any other single-select configuration is outside the binding contract. In particular, an invalid `size` that yields a display size above one supports neither string-only nor nullable binding. Keep the chosen mode valid through SSR, hydration, user edits and reset. TypeScript requires a numeric size for nullable values but cannot verify the browser's interpretation or distinguish a one-way string prop from a string binding.
+
+| Single-select `size` | Native interpretation | Supported `bind:value` model |
+| --- | --- | --- |
+| Omitted, `undefined`, `null` or `size={1}` | Display size one | `string` |
+| `size={2}` or `size={3}` | Valid larger list | `string \| null` |
+| `size={1.5}` | Invalid integer, parsed prefix gives display size one | `string` while compact |
+| `size={2.5}` | Invalid integer, parsed prefix gives display size two and permits deselection | No binding |
+| `size={0}`, `size={-1}`, `size={NaN}` or `size={Infinity}` | Invalid positive HTML integers | `string` only if native display size is one, otherwise no binding |
 
 Forward the remaining native attributes, Svelte 5 callback props and attachments to the respective control. This includes `id`, `class`, `style`, `name`, `form`, `autocomplete`, `autofocus`, `required`, `disabled`, ARIA and data attributes. No generated names or IDs. Omitted native attributes retain browser defaults. With no explicit flags the controls are enabled, optional and editable.
 
@@ -129,7 +134,8 @@ These are future acceptance requirements for **each control independently**.
 
 - Verify unbound, one-way and bound cases against native controls. Check DOM, parent type and value, validity and FormData through edit, reset, clear, reselect and later writes. Include distinct and omitted defaults, changed defaults, canceled, synthetic and repeated resets, real pointer and keyboard resets, external and changed form owners, concurrent forms and unmount.
 - For each control exercise both reset examples above, including an immediate changed value, a suppressed same-value assignment and a later observable reassignment after synchronization. Check a newer user edit as well.
-- Compare the single-select `size` cases in the table with native markup through SSR, hydration and reset. Inspect the forwarded attribute and resulting selection with an enabled first option. Include the compact result for `1.5`. Check ordinary forwarding outside the nullable contract and require the no-selection guarantee only for valid sizes yielding more than one row, including the boundary `size={2}`.
+- Compare every single-select `size` case in the table with native markup through SSR, hydration and reset. Inspect the forwarded attribute and selection with an enabled first option. Require nullable binding only for valid larger lists, including the boundary `size={2}`.
+- Exercise `size={1.5}` and `size={2.5}` in native unbound and one-way string usage. Check the compact selection and string binding for `1.5`. For `2.5`, verify native deselection, `selectedIndex === -1`, change delivery, missing form entry, unchanged one-way parent and subsequent reset. Document both binding models as unsupported for this invalid larger size, even if a string passes type checking.
 - For a bound single `size={3}` list, clear an existing selection through native interaction and a parent write, both with and without an empty-valued option. Check events, `selectedIndex`, `null`, required validity and missing form entry. Select the empty-valued option separately and verify its `''` entry. Cover reselecting, SSR and hydration of `null`, an early deselection, and reset to both `null` and a real option.
 - For Select cover single, multiple, `size`, empty placeholder, no options, option defaults, optgroups, disabled choices, dynamic lists, ordering, keyboard navigation and input/change delivery. For Textarea cover empty and multiline text, escaped content, readonly, length constraints, paste, composition and input/change ordering. Distinguish synthetic event forwarding from real input-method verification.
 - Verify named labels and native states in the Accessibility Tree, focus, disabled fieldsets, required validation, nested light/dark themes, host isolation, consumer overrides and forced colors. Check SSR, pre-hydration edits, node identity, warning-free hydration and subsequent form behavior.
