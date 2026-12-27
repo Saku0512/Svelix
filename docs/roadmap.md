@@ -19,7 +19,7 @@ This release completes the native platform foundation needed by later compound c
 
 - First GitHub Pages site, with Getting Started, existing component references, theming, accessibility, and compatibility content
 - Documentation coverage checks for every public export and CSS token
-- Experimental, opt-in compiler package with lowering for representative static primitives
+- Experimental, opt-in compiler package with lowering for representative static primitives and stateful Disclosure, plus analysis and reporting for Input
 - Safe fallback, diagnostics, input-to-output fixtures, equivalence tests, and a build report
 - Compile time, JavaScript, and CSS measurements to establish budgets for later releases
 
@@ -54,8 +54,8 @@ This release completes the native platform foundation needed by later compound c
 ### v0.9.0 — API freeze and release qualification
 
 - Freeze the proposed v1 component, token, package-export, compiler-configuration, diagnostic, and transform contracts
-- Compiler coverage for all supported v1 components, with documented fallback cases
-- Compatibility suites across the supported Svelte range and qualified Chromium, Firefox, and WebKit versions
+- Analyze and report on every public export; meet documented lowering requirements for every supported native and compound composition, with documented fallback cases
+- Compatibility suites across the supported Svelte range and automated Chromium, Firefox, and WebKit coverage; platform qualification also covers desktop Safari, iOS Safari, and Chrome on Android
 - Manual screen-reader and platform accessibility qualification
 - Every public reference page, recipe, migration guide, and versioned documentation route
 - Enforce the performance and output budgets established in v0.4.0
