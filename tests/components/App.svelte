@@ -11,7 +11,8 @@
     Radio,
     RadioGroup,
     Select,
-    Separator
+    Separator,
+    Textarea
   } from '../../src/lib/index.js';
 
   let keyboardActivations = $state(0);
@@ -318,6 +319,57 @@
     selectEvents.push([node.id, event.type, node.value, node.selectedIndex, event.isTrusted,
       event.target === node, nativeSelectEvents.has(event), event.defaultPrevented]);
   }
+
+  const draft = '  One\nTwo  ';
+  let textInput = $state<string | undefined>(draft);
+  let textBound = $state(draft);
+  let textVersion = $state(0);
+  let textSubmitter = $state('');
+  let notes = $state('Edited');
+  let textBaseline = $state('Original');
+  let textOwner = $state('txt-owner-a');
+  let showNotes = $state(true);
+  let otherNotes = $state('Other');
+  let equalNotes = $state('Equal');
+  let implicitNotes = $state('Initial');
+  let textRace = $state('Edited');
+  let textCorrected = $state('C');
+  let textDuringInput = $state('');
+  let textBeforeAttach = $state('C');
+  const changeBeforeTextarea: Attachment<HTMLSpanElement> = () => { textBeforeAttach = 'A'; };
+  let editor = $state('');
+  let cancelEdit = $state(false);
+  let textNode = $state<HTMLTextAreaElement>();
+  let textCleanups = $state(0);
+  const textEvents = $state<unknown[][]>([]);
+  const nativeTextEvents = new WeakSet<Event>();
+  const captureTextarea: Attachment<HTMLTextAreaElement> = (node) => {
+    node.dataset.textAtAttachment = JSON.stringify([node.value, node.defaultValue]);
+    if (node.id === 'txt-notes') textNode = node;
+    const observe = (event: Event) => nativeTextEvents.add(event);
+    const types = ['input', 'beforeinput', 'paste', 'change', 'invalid',
+      'compositionstart', 'compositionupdate', 'compositionend'];
+    for (const type of types) node.addEventListener(type, observe, true);
+    return () => {
+      for (const type of types) node.removeEventListener(type, observe, true);
+      delete node.dataset.textAtAttachment;
+      if (node.id === 'txt-notes') {
+        textNode = undefined;
+        textCleanups++;
+      }
+    };
+  };
+  function logText(event: Event & { currentTarget: HTMLTextAreaElement }) {
+    const node = event.currentTarget;
+    if (event.type === 'invalid' || (cancelEdit && event.type === 'beforeinput')) event.preventDefault();
+    textEvents.push([node.id, event.type, node.value, event.isTrusted, node === event.target,
+      nativeTextEvents.has(event), event.defaultPrevented, 'data' in event ? event.data : null,
+      'isComposing' in event ? event.isComposing : null, 'inputType' in event ? event.inputType : null]);
+  }
+  const editorEvents = {
+    onpaste: logText, onbeforeinput: logText, oninput: logText, onchange: logText,
+    oncompositionstart: logText, oncompositionupdate: logText, oncompositionend: logText
+  };
 </script>
 
 <section data-svelix-theme="light">
@@ -1504,7 +1556,98 @@
   </form>
 </div>
 
+<div id="txt-examples" hidden data-svelix-theme="light">
+  <form id="txt-ownership" onsubmit={(event) => {
+    event.preventDefault();
+    textSubmitter = event.submitter?.id ?? '';
+  }}>
+    <Textarea id="txt-empty" name="empty" />
+    <Textarea id="txt-unset" name="unset" value={undefined} />
+    <Textarea id="txt-default" name="initial" defaultValue={draft} />
+    <Textarea id="txt-one" name="one" value={textInput} defaultValue="" data-version={textVersion}
+      oninput={logText} onchange={logText} {@attach captureTextarea} />
+    <Textarea id="txt-bound" name="bound" bind:value={textBound} defaultValue="Start"
+      rows={4} cols={8} wrap="soft" dirname="direction" autocomplete="off" placeholder="Your notes"
+      data-version={textVersion} oninput={logText} onchange={logText} {@attach captureTextarea} />
+    <Textarea id="txt-hard" name="hard" cols={4} wrap="hard" style="font: 16px monospace" value="abcdefghijk" />
+    <textarea id="txt-native-hard" name="native-hard" cols={4} wrap="hard" style="font: 16px monospace">abcdefghijk</textarea>
+    {#each ['empty', 'unset', 'initial', 'one', 'bound'] as name (name)}
+      <textarea id={`txt-peer-${name}`} name={`peer-${name}`}></textarea>
+    {/each}
+    <button id="txt-submit">Submit</button>
+  </form>
+  <button id="txt-update" onclick={() => textVersion++}>Rerender</button>
+  <button id="txt-release" onclick={() => (textInput = undefined)}>Release</button>
+  <button id="txt-write" onclick={() => { textInput = 'New'; textBound = 'New'; }}>Write</button>
+
+  <form id="txt-owner-a">
+    <label for="txt-notes">Notes</label>
+    <p id="txt-info">Two to five characters.</p>
+    <p id="txt-error">Notes are required.</p>
+    <button type="button" id="txt-start">Start</button>
+    <Textarea id="txt-disabled" name="disabled" disabled required {...{ autofocus: true }} />
+    <fieldset disabled><Textarea id="txt-fieldset" name="fieldset" required /></fieldset>
+    <label>Archive<Textarea id="txt-readonly" name="archive" readonly required value="Saved" /></label>
+    <button type="reset" id="txt-reset">Reset notes</button>
+    <Textarea name="" /><Textarea />
+  </form>
+  <button type="button" id="txt-before">Before notes</button>
+  {#if showNotes}
+    <Textarea id="txt-notes" class="notes" style="--example: yes" data-field="notes"
+      name="notes" form={textOwner} required minlength={2} maxlength={5} autocomplete="off"
+      aria-describedby="txt-info txt-error" bind:value={notes} defaultValue={textBaseline}
+      oninvalid={logText} {...editorEvents} {@attach captureTextarea} />
+  {/if}
+  <form id="txt-owner-b">
+    <Textarea id="txt-other" name="other" bind:value={otherNotes} defaultValue="" />
+    <Textarea id="txt-equal" name="equal" bind:value={equalNotes} defaultValue="Equal" />
+    <Textarea id="txt-implicit" name="implicit" bind:value={implicitNotes} />
+  </form>
+  <button id="txt-edit" onclick={() => {
+    notes = 'Edited'; otherNotes = equalNotes = implicitNotes = 'Edited'; textBaseline = 'Next';
+  }}>Edit drafts</button>
+  <button id="txt-move" onclick={() => (textOwner = 'txt-owner-b')}>Change owner</button>
+  <button id="txt-toggle" onclick={() => (showNotes = !showNotes)}>Toggle notes</button>
+
+  <textarea id="txt-copy">Copy&#10;this</textarea>
+  <textarea id="txt-native" {...editorEvents} {@attach captureTextarea}></textarea>
+  <Textarea id="txt-editor" bind:value={editor} {...editorEvents} {@attach captureTextarea} />
+  <button id="txt-cancel" onclick={() => (cancelEdit = !cancelEdit)}>Toggle veto</button>
+  <form id="txt-races">
+    <Textarea id="txt-race" name="race" bind:value={textRace} defaultValue="Original" />
+  </form>
+  <button id="txt-revise" onclick={() => (textRace = 'Revised')}>Revise</button>
+  <button id="txt-restore" onclick={() => (textRace = 'Edited')}>Restore</button>
+  <form id="txt-binding">
+    <span {@attach changeBeforeTextarea}></span>
+    <Textarea id="txt-before-attach" name="before" bind:value={textBeforeAttach} />
+    <Textarea id="txt-corrected" name="corrected"
+      bind:value={() => textCorrected, next => { textCorrected = next === 'B' ? 'A' : next; }}
+      oninput={() => {
+        textDuringInput = textCorrected;
+        if (textCorrected === 'A') textCorrected = 'C';
+      }} />
+  </form>
+  <output id="txt-model">{JSON.stringify({
+    textCorrected, textDuringInput, textBeforeAttach,
+    textInput: textInput ?? 'undefined', textBound, textSubmitter, notes, otherNotes, equalNotes,
+    implicitNotes, textRace, editor, textEvents, attached: textNode?.id ?? 'undefined', textCleanups
+  })}</output>
+  <Textarea id="txt-light" />
+  <section data-svelix-theme="dark">
+    <Textarea id="txt-dark" />
+    <section data-svelix-theme="light"><Textarea id="txt-nested" /></section>
+    <Textarea id="txt-token" style="--svelix-background: rgb(124 58 237)" />
+    <Textarea id="txt-class" class="consumer-textarea" />
+    <textarea id="txt-host"></textarea>
+  </section>
+</div>
+
 <style>
+  :global(.consumer-textarea) {
+    background-color: rgb(4 120 87);
+  }
+
   :global(.consumer-select) {
     background-color: rgb(4 120 87);
   }

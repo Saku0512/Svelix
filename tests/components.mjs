@@ -3518,6 +3518,310 @@ try {
   });
   console.log('Select cases passed: ownership, size matrix, empty versus absent, option order, scope, reset, reset race, reset with unkeyed option reordering, applied parent inputs.');
 
+  const txt = (id) => `document.getElementById("txt-${id}")`;
+  const textModel = () => evaluate(`JSON.parse(${txt('model')}.value)`);
+  const textAction = (name) => invokeFixtureControl('txt-' + name);
+  const nextTask = () => evaluate('new Promise(resolve => setTimeout(resolve, 0))');
+  const replaceText = async (id, text) => {
+    await evaluate(`${txt(id)}.focus(); ${txt(id)}.select()`);
+    if (text) await send('Input.insertText', { text });
+    else await key('Backspace', 'Backspace', 8);
+  };
+  const textKey = async (key, code, windowsVirtualKeyCode, modifiers) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, modifiers });
+    }
+  };
+  await evaluate(`${txt('examples')}.hidden = false`);
+  await runCase('textarea: ownership', async () => {
+    const draft = '  One\nTwo  ';
+    const controls = ['empty', 'unset', 'default', 'one', 'bound'];
+    const peers = ['peer-empty', 'peer-unset', 'peer-initial', 'peer-one', 'peer-bound'];
+    await evaluate(`${txt('peer-initial')}.defaultValue = ${JSON.stringify(draft)};
+      ${txt('peer-bound')}.defaultValue = "Start";
+      ${txt('peer-one')}.value = ${txt('peer-bound')}.value = ${JSON.stringify(draft)}`);
+    const check = async (values, parent) => {
+      await textAction('submit');
+      const { textInput, textBound, textSubmitter } = await textModel();
+      assert.deepEqual([textInput, textBound, textSubmitter], [parent, values[4], 'txt-submit']);
+      const expected = values.map(value => [value, true, [value]]);
+      assert.deepEqual(await evaluate(`[${[...controls, ...peers].map(txt)}].map(n =>
+        [n.value, n.validity.valid, new FormData(n.form).getAll(n.name)])`), [...expected, ...expected]);
+    };
+    const start = ['', '', draft, draft, draft];
+    await check(start, draft);
+    assert.deepEqual(await evaluate(`JSON.parse(${txt('bound')}.dataset.textAtAttachment)`), [draft, 'Start']);
+    assert.deepEqual(await evaluate(`(() => {
+      const n = ${txt('bound')}, data = new FormData(n.form);
+      return [n.rows, n.cols, n.wrap, n.autocomplete, n.placeholder, n.dirName, data.getAll('direction'),
+        data.get('hard').includes('\\n') && data.get('hard') === data.get('native-hard'),
+        ${txt('hard')}.wrap, getComputedStyle(n).resize,
+        getComputedStyle(n, '::placeholder').color];
+    })()`), [4, 8, 'soft', 'off', 'Your notes', 'direction', ['ltr'], true, 'hard', 'both', 'rgb(71, 85, 105)']);
+    const editAll = async (text) => {
+      for (const id of [...controls, ...peers]) await replaceText(id, text);
+      await check(controls.map(() => text), draft);
+    };
+    await editAll('  x\ny ');
+    await textAction('update');
+    await check(controls.map(() => '  x\ny '), draft);
+    await editAll('');
+    const events = (await textModel()).textEvents;
+    await evaluate(`${txt('ownership')}.reset()`);
+    await nextTask();
+    await textAction('update');
+    await check(['', '', draft, '', 'Start'], draft);
+    assert.deepEqual((await textModel()).textEvents, events);
+    await editAll('Again');
+    const afterEdit = (await textModel()).textEvents;
+    await textAction('release');
+    await check(controls.map(() => 'Again'), 'undefined');
+    await textAction('write');
+    await evaluate(`${txt('peer-one')}.value = ${txt('peer-bound')}.value = "New"`);
+    await check(['Again', 'Again', 'Again', 'New', 'New'], 'New');
+    assert.deepEqual((await textModel()).textEvents, afterEdit);
+  });
+
+  await runCase('textarea: scope', async () => {
+    const node = txt('notes');
+    assert.deepEqual(await evaluate(`[${node}.tagName, ${node}.classList.contains('notes'),
+      ${node}.style.getPropertyValue('--example').trim(), ${node}.dataset.field, ${node}.form.id,
+      ${node}.autocomplete, ${node}.name, ${node}.required, ${txt('disabled')}.autofocus]`),
+    ['TEXTAREA', true, 'yes', 'notes', 'txt-owner-a', 'off', 'notes', true, true]);
+    assert.equal((await textModel()).attached, 'txt-notes');
+    assert.deepEqual(await evaluate(`[...${txt('owner-a')}.querySelectorAll('textarea')].map(n =>
+      [n.id, n.name, n.matches(':disabled'), n.required, n.readOnly, n.willValidate])`), [
+      ['txt-disabled', 'disabled', true, true, false, false],
+      ['txt-fieldset', 'fieldset', true, true, false, false],
+      ['txt-readonly', 'archive', false, true, true, false],
+      ['', '', false, false, false, true], ['', '', false, false, false, true]
+    ]);
+    const ax = await getAxNode('txt-notes');
+    assert.deepEqual([ax.role, ax.name, ax.description, ax.properties.required, ax.properties.multiline],
+      ['textbox', 'Notes', 'Two to five characters. Notes are required.', true, true]);
+    const archive = await getAxNode('txt-readonly');
+    assert.deepEqual([archive.name, archive.properties.readonly], ['Archive', true]);
+    assert.equal((await getAxNode('txt-disabled')).properties.disabled, true);
+    await evaluate(`${txt('start')}.focus()`);
+    await key('Tab', 'Tab', 9);
+    assert.equal(await evaluate('document.activeElement.id'), 'txt-readonly');
+    await key('Backspace', 'Backspace', 8);
+    await send('Input.insertText', { text: 'x' });
+    assert.deepEqual(await evaluate(`[...new FormData(${node}.form)]`), [['archive', 'Saved'], ['notes', 'Edited']]);
+    const scopes = ['light', 'dark', 'nested', 'token', 'class', 'readonly', 'fieldset'];
+    assert.deepEqual(await evaluate(`[${scopes.map(txt)}].map(n => getComputedStyle(n).backgroundColor)`),
+      ['rgb(255, 255, 255)', 'rgb(15, 23, 42)', 'rgb(255, 255, 255)', 'rgb(124, 58, 237)',
+        'rgb(4, 120, 87)', 'rgb(241, 245, 249)', 'rgb(241, 245, 249)']);
+    assert.deepEqual(await evaluate(`(() => {
+      const host = ${txt('host')};
+      const ref = host.parentElement.appendChild(document.createElement('textarea'));
+      const result = ['padding', 'border', 'backgroundColor'].map(k => getComputedStyle(host)[k] === getComputedStyle(ref)[k]);
+      ref.remove();
+      return [...result, getComputedStyle(${txt('disabled')}).color, getComputedStyle(${txt('readonly')}).color];
+    })()`), [true, true, true, 'rgb(71, 85, 105)', 'rgb(71, 85, 105)']);
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+    try {
+      await evaluate(`${txt('before')}.focus()`);
+      await key('Tab', 'Tab', 9);
+      assert.deepEqual(await evaluate(`[matchMedia('(forced-colors: active)').matches, document.activeElement === ${node},
+        ${node}.matches(':focus-visible'), ...['outlineStyle','outlineWidth','outlineOffset','borderStyle']
+          .map(k => getComputedStyle(${node})[k])]`), [true, true, true, 'solid', '2px', '2px', 'solid']);
+    } finally {
+      await send('Emulation.setEmulatedMedia', { features: [] });
+    }
+    await replaceText('notes', '');
+    assert.deepEqual(await evaluate(`[${node}.validity.valueMissing, ${node}.form.requestSubmit()]`), [true, null]);
+    assert.deepEqual((await textModel()).textEvents.at(-1).slice(0, 7), ['txt-notes', 'invalid', '', true, true, true, true]);
+    if (await evaluate("CSS.supports('selector(:user-invalid)')")) {
+      assert.deepEqual(await evaluate(`[${node}.matches(':user-invalid'), getComputedStyle(${node}).borderColor]`),
+        [true, 'rgb(185, 28, 28)']);
+    }
+    await replaceText('notes', 'a');
+    assert.equal(await evaluate(`${node}.validity.tooShort`), true);
+    await send('Input.insertText', { text: 'bcdef' });
+    assert.equal((await textModel()).notes, 'abcde');
+    await key('ArrowLeft', 'ArrowLeft', 37);
+    await textKey('ArrowLeft', 'ArrowLeft', 37, 8);
+    assert.deepEqual(await evaluate(`[${node}.selectionStart, ${node}.selectionEnd]`), [3, 4]);
+    await key('Enter', 'Enter', 13);
+    assert.equal((await textModel()).notes, 'abc\ne');
+    await key('Tab', 'Tab', 9);
+    assert.equal(await evaluate('document.activeElement.id'), 'txt-other');
+    await evaluate(`${node}.setAttribute('aria-invalid', 'true')`);
+    assert.deepEqual(await evaluate(`[${node}.validity.valid, getComputedStyle(${node}).borderColor]`),
+      [true, 'rgb(185, 28, 28)']);
+    await evaluate(`${node}.removeAttribute('aria-invalid')`);
+  });
+
+  const editorLog = async (id, interact) => {
+    const node = txt(id);
+    await evaluate(`${node}.focus(); ${node}.select()`);
+    const start = (await textModel()).textEvents.length;
+    const check = async (text) => {
+      assert.equal(await evaluate(`${node}.value`), text);
+      if (id === 'editor') assert.equal((await textModel()).editor, text);
+    };
+    await interact(check);
+    await key('Tab', 'Tab', 9);
+    const events = (await textModel()).textEvents.slice(start);
+    for (const [target, type, , trusted, sameTarget, original] of events) {
+      assert.deepEqual([target, sameTarget, original], ['txt-' + id, true, true]);
+      // Chromium CDP can mark compositionend untrusted. Compare its flag with the native peer below.
+      if (type !== 'compositionend') assert.equal(trusted, true, type);
+    }
+    return events.map(event => event.slice(1));
+  };
+  await runCase('textarea: paste', async () => {
+    await evaluate(`${txt('copy')}.focus(); ${txt('copy')}.select()`);
+    await textKey('c', 'KeyC', 67, 2);
+    const paste = (id) => editorLog(id, async check => {
+      await textKey('v', 'KeyV', 86, 2);
+      await check('Copy\nthis');
+      assert.deepEqual(await evaluate(`[${txt(id)}.selectionStart, ${txt(id)}.selectionEnd]`), [9, 9]);
+      await textAction('cancel');
+      await textKey('v', 'KeyV', 86, 2);
+      await check('Copy\nthis');
+      await textAction('cancel');
+    });
+    const expected = await paste('native');
+    assert.deepEqual(expected.map(e => [e[0], e[5]]), [
+      ['paste', false], ['beforeinput', false], ['input', false], ['paste', false], ['beforeinput', true], ['change', false]
+    ]);
+    assert.deepEqual(await paste('editor'), expected);
+  });
+
+  await runCase('textarea: composition order', async () => {
+    const compose = (id) => editorLog(id, async check => {
+      for (const text of ['あ', 'あい']) {
+        await send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+        await check(text);
+      }
+      await send('Input.insertText', { text: '愛' });
+      await check('愛');
+    });
+    const expected = await compose('native');
+    assert.deepEqual(expected.filter(e => e[0] === 'input').map(e => e[1]), ['あ', 'あい', '愛']);
+    for (const type of ['compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'change']) {
+      assert.ok(expected.some(e => e[0] === type), type);
+    }
+    assert.deepEqual(await compose('editor'), expected);
+    const start = (await textModel()).textEvents.length;
+    const types = ['compositionstart', 'compositionupdate', 'compositionend'];
+    for (const type of types) {
+      await evaluate(`${txt('editor')}.dispatchEvent(new CompositionEvent('${type}', { bubbles: true, data: 'test' }))`);
+    }
+    const model = await textModel();
+    assert.equal(model.editor, '愛');
+    assert.deepEqual(model.textEvents.slice(start), types.map(type =>
+      ['txt-editor', type, '愛', false, true, true, false, 'test', null, null]));
+  });
+
+  await runCase('textarea: reset', async () => {
+    const node = txt('notes');
+    const first = txt('owner-a');
+    const second = txt('owner-b');
+    const { textEvents } = await textModel();
+    const check = async (value, other = ['Edited', 'Edited', 'Edited']) => {
+      await nextTask();
+      const model = await textModel();
+      assert.deepEqual([model.notes, model.otherNotes, model.equalNotes, model.implicitNotes], [value, ...other]);
+      assert.deepEqual(await evaluate(`[${node}, ${txt('other')}, ${txt('equal')}, ${txt('implicit')}].map(n =>
+        [n.value, new FormData(n.form).getAll(n.name)])`), [value, ...other].map(v => [v, [v]]));
+      assert.deepEqual(model.textEvents, textEvents);
+    };
+    await textAction('edit');
+    await evaluate(`${first}.addEventListener('reset', event => event.preventDefault(), { once: true })`);
+    await mouseClick('txt-reset');
+    await check('Edited');
+    await evaluate(`${first}.dispatchEvent(new Event('reset', { bubbles: true, cancelable: true }))`);
+    await check('Edited');
+    await mouseClick('txt-reset');
+    await check('Original');
+    await textAction('edit');
+    await evaluate(`${txt('reset')}.focus()`);
+    await key('Enter', 'Enter', 13);
+    await check('Original');
+    const defaults = ['', 'Equal', 'Initial'];
+    await textAction('edit');
+    await evaluate(`${first}.reset(); ${second}.reset()`);
+    await check('Original', defaults);
+    await textAction('edit');
+    await textAction('move');
+    await evaluate(`${first}.reset()`);
+    await check('Edited');
+    await evaluate(`${second}.reset()`);
+    await check('Original', defaults);
+    await textAction('edit');
+    await evaluate(`window.__oldNotes = ${node}; ${second}.reset(); ${txt('toggle')}.click()`);
+    await nextTask();
+    await evaluate(`window.__oldNotes.dispatchEvent(new Event('input', { bubbles: true }))`);
+    const model = await textModel();
+    assert.deepEqual([model.notes, model.attached, model.textCleanups, model.textEvents], ['Edited', 'undefined', 1, textEvents]);
+    await textAction('toggle');
+    assert.deepEqual(await evaluate(`[window.__oldNotes.isConnected, ${node}.form.id, ${node}.defaultValue,
+      ${node}.form.reset === HTMLFormElement.prototype.reset, ${node}.select === HTMLTextAreaElement.prototype.select]`),
+    [false, 'txt-owner-b', 'Next', true, true]);
+    assert.equal((await textModel()).attached, 'txt-notes');
+    await evaluate(`${second}.reset()`);
+    await check('Next', defaults);
+  });
+
+  await runCase('textarea: reset race', async () => {
+    const form = txt('races');
+    const node = txt('race');
+    const snapshot = `[${node}.value, JSON.parse(${txt('model')}.value).textRace, new FormData(${form}).get('race')]`;
+    for (const [action, expected] of [['revise', 'Revised'], ['restore', 'Original'], [null, 'Original']]) {
+      await textAction('restore');
+      assert.deepEqual(await evaluate(snapshot), ['Edited', 'Edited', 'Edited']);
+      assert.deepEqual(await evaluate(`${form}.reset(); ${action ? txt(action) + '.click();' : ''} ${snapshot}`),
+        ['Original', 'Edited', 'Original']);
+      await nextTask();
+      await nextTask();
+      assert.deepEqual(await evaluate(snapshot), [expected, expected, expected]);
+    }
+    await textAction('restore');
+    await evaluate(`(() => {
+      const node = ${node};
+      const log = window.__textRace = [];
+      node.focus();
+      window.addEventListener('reset', event => {
+        log.push(['reset', event.target === node.form, event.isTrusted]);
+        setTimeout(() => {
+          log.push(['checkpoint', ...${snapshot}]);
+          setTimeout(() => log.push(['later', ...${snapshot}]), 0);
+        }, 0);
+      }, { once: true, capture: true });
+      node.addEventListener('keydown', () => {
+        node.form.reset();
+        node.setSelectionRange(8, 8);
+        log.push(['returned', node.value]);
+      }, { once: true });
+      node.addEventListener('input', event => log.push(['edit', event.isTrusted, node.value]), { once: true });
+    })()`);
+    await key('Backspace', 'Backspace', 8);
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !await evaluate("window.__textRace.at(-1)?.[0] === 'later'")) await nextTask();
+    assert.deepEqual(await evaluate('window.__textRace'), [
+      ['reset', true, true], ['returned', 'Original'], ['edit', true, 'Origina'],
+      ['checkpoint', 'Origina', 'Origina', 'Origina'], ['later', 'Origina', 'Origina', 'Origina']
+    ]);
+  });
+  await runCase('textarea: applied parent inputs', async () => {
+    const formData = () => evaluate(`[...new FormData(${txt('binding')}).values()]`);
+    assert.equal((await textModel()).textBeforeAttach, 'A');
+    assert.deepEqual(await formData(), ['A', 'C']);
+    await replaceText('corrected', 'B');
+    await nextTask();
+    const { textCorrected, textDuringInput } = await textModel();
+    assert.deepEqual([textDuringInput, textCorrected], ['A', 'C']);
+    assert.deepEqual(await formData(), ['A', 'C']);
+    await evaluate(`${txt('binding')}.reset()`);
+    await nextTask();
+    assert.deepEqual(await formData(), ['C', 'C']);
+    assert.equal((await textModel()).textBeforeAttach, 'C');
+  });
+  console.log('Textarea cases passed: ownership, scope, paste, composition order, reset, reset race, applied parent inputs.');
+
   assert.deepEqual(pageErrors, [], 'unexpected browser runtime or console errors');
   console.log(`Component fixture passed in ${executable}.`);
 } finally {

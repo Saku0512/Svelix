@@ -69,6 +69,8 @@ const EXPECTED_PACKAGE_FILES = [
   'dist/Select.svelte.d.ts',
   'dist/Separator.svelte',
   'dist/Separator.svelte.d.ts',
+  'dist/Textarea.svelte',
+  'dist/Textarea.svelte.d.ts',
   'dist/index.d.ts',
   'dist/index.js',
   'dist/radio-group-context.d.ts',
@@ -139,8 +141,8 @@ try {
   assertPackedMarkdownLinksResolve(installedPackageRoot, 'CHANGELOG.md');
   writeFileSync(join(fixture, 'consumer.ts'), `import type { ComponentProps, Snippet } from 'svelte';
 import { createAttachmentKey, type Attachment } from 'svelte/attachments';
-import type { HTMLAttributes, HTMLDetailsAttributes, HTMLDialogAttributes, HTMLSelectAttributes } from 'svelte/elements';
-import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator } from '@saku0512/svlix';
+import type { HTMLAttributes, HTMLDetailsAttributes, HTMLDialogAttributes, HTMLSelectAttributes, HTMLTextareaAttributes } from 'svelte/elements';
+import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator, Textarea } from '@saku0512/svlix';
 
 const button: ComponentProps<typeof Button> = {
   variant: 'outline',
@@ -291,6 +293,51 @@ const legacySelect: SelectProps = { 'on:change': selectHandler };
 const wrongSelectTarget: SelectProps = { onchange: (event: Event & { currentTarget: HTMLInputElement }) => {} };
 // @ts-expect-error wrong attachment
 const wrongSelectAttachment: SelectProps = { [createAttachmentKey()]: captureInput };
+
+type TextareaProps = ComponentProps<typeof Textarea>;
+const captureTextarea: Attachment<HTMLTextAreaElement> = node => { node.select(); };
+const textHandler: NonNullable<HTMLTextareaAttributes['oninput']> = event => {
+  const node: HTMLTextAreaElement = event.currentTarget;
+  node.setSelectionRange(0, node.textLength);
+};
+const composition = (event: CompositionEvent & { currentTarget: HTMLTextAreaElement }) => event.data;
+const editors: TextareaProps[] = [{}, { defaultValue: '' }, {
+  value: 'draft', defaultValue: 'original', form: 'entry', rows: 5, cols: 30, wrap: 'soft',
+  minlength: 2, maxlength: 200, required: true, readonly: false, dirname: 'direction',
+  onbeforeinput: (event: InputEvent & { currentTarget: HTMLTextAreaElement }) => event.inputType,
+  oninput: textHandler, onchange: textHandler, oninvalid: textHandler,
+  oncompositionstart: composition, oncompositionupdate: composition, oncompositionend: composition,
+  [createAttachmentKey()]: captureTextarea
+}];
+// @ts-expect-error text values must be strings
+const numericText: TextareaProps = { value: 1 };
+// @ts-expect-error arrays are not text
+const arrayText: TextareaProps = { value: ['one'] };
+// @ts-expect-error null is not empty text
+const nullText: TextareaProps = { value: null };
+// @ts-expect-error objects are not text
+const objectText: TextareaProps = { value: {} };
+// @ts-expect-error reset defaults must be strings
+const numericTextDefault: TextareaProps = { defaultValue: 1 };
+// @ts-expect-error arrays are not defaults
+const arrayTextDefault: TextareaProps = { defaultValue: ['one'] };
+// @ts-expect-error null is not a text baseline
+const nullTextDefault: TextareaProps = { defaultValue: null };
+// @ts-expect-error objects are not text defaults
+const objectTextDefault: TextareaProps = { defaultValue: {} };
+// @ts-expect-error exact spelling
+const lowerText: TextareaProps = { defaultvalue: 'bad' };
+declare const textChildren: Snippet;
+// @ts-expect-error use plain text props
+const childText: TextareaProps = { children: textChildren };
+// @ts-expect-error default is not bindable
+const boundTextDefault: TextareaProps = { 'bind:defaultValue': '' };
+// @ts-expect-error callback props only
+const legacyText: TextareaProps = { 'on:input': textHandler };
+// @ts-expect-error wrong event target
+const wrongTextTarget: TextareaProps = { oninput: (event: Event & { currentTarget: HTMLInputElement }) => {} };
+// @ts-expect-error wrong attachment
+const wrongTextAttachment: TextareaProps = { [createAttachmentKey()]: captureInput };
 
 declare const disclosureSummary: Snippet;
 declare const summaryWithArgument: Snippet<[string]>;
@@ -513,7 +560,7 @@ void [
   const docs = readFileSync(join(root, 'docs/components.md'), 'utf8')
     .replaceAll('\r\n', '\n')
     .split(/^## /m);
-  const documentedComponents = [['Dialog', 2], ['Popover', 2], ['Disclosure', 2], ['Select', 3]];
+  const documentedComponents = [['Dialog', 2], ['Popover', 2], ['Disclosure', 2], ['Select', 3], ['Textarea', 1]];
   const exampleNames = [];
   for (const [name, count] of documentedComponents) {
     const section = docs.find((section) => section.startsWith(name + '\n'));
@@ -531,7 +578,7 @@ void [
   writeFileSync(join(fixture, 'index.html'), '<div id="app"></div><script type="module" src="/main.js"></script>');
   writeFileSync(join(fixture, 'main.js'), "import '@saku0512/svlix';\nimport '@saku0512/svlix/styles.css';\nimport App from './App.svelte';\nimport { mount } from 'svelte';\nmount(App, { target: document.getElementById('app') });\n");
   writeFileSync(join(fixture, 'App.svelte'), `<script lang="ts">
-  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator, Textarea } from '@saku0512/svlix';
   import type { Attachment } from 'svelte/attachments';
 ${exampleImports}
   const captureDialog: Attachment<HTMLDialogElement> = (node) => {
@@ -550,6 +597,8 @@ ${exampleImports}
   let selectedList = $state<string | null>(null);
   let selectedMany = $state<string[]>([]);
   const captureSelect: Attachment<HTMLSelectElement> = (node) => { node.selectedOptions.item(0); };
+  const captureTextarea: Attachment<HTMLTextAreaElement> = (node) => { node.select(); };
+  let notes = $state('Draft');
   let email = $state('');
   let size = $state('m');
   let toppings = $state<string[]>([]);
@@ -621,6 +670,9 @@ ${exampleImports}
   onchange={(event) => event.currentTarget.selectedOptions.item(0)}><option value="pro">Pro</option></Select>
 <Select size={2} bind:value={selectedList} defaultValue={null} />
 <Select multiple bind:value={selectedMany} defaultValue={[]} />
+<Textarea bind:value={notes} defaultValue="" {@attach captureTextarea}
+  oninput={(event) => event.currentTarget.textLength} onbeforeinput={(event) => event.inputType}
+  oncompositionend={(event) => event.currentTarget.value + event.data} />
 ${exampleMarkup}
 `);
   execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', fixture], { stdio: 'inherit' });
@@ -684,6 +736,24 @@ ${exampleMarkup}
   let value = $state('pro');
 </script>
 <Select bind:defaultValue={value} /> <!-- expected-error -->
+`,
+    messages: [/non-bindable inside the component/]
+  }, {
+    name: 'InvalidTextarea.svelte',
+    source: `<script lang="ts">
+  import { Textarea } from '@saku0512/svlix';
+  let value = $state(1);
+</script>
+<Textarea bind:value /> <!-- expected-error -->
+`,
+    messages: [/not assignable/]
+  }, {
+    name: 'InvalidTextareaDefault.svelte',
+    source: `<script lang="ts">
+  import { Textarea } from '@saku0512/svlix';
+  let value = $state('Draft');
+</script>
+<Textarea bind:defaultValue={value} /> <!-- expected-error -->
 `,
     messages: [/non-bindable inside the component/]
   }];

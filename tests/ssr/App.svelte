@@ -12,7 +12,8 @@
     Radio,
     RadioGroup,
     Select,
-    Separator
+    Separator,
+    Textarea
   } from '@saku0512/svlix';
   import '@saku0512/svlix/styles.css';
 
@@ -74,6 +75,15 @@
   let selectedNull = $state<string | null>(null);
   let selectedMany = $state(['pro', 'basic']);
   let mountedSelect = $state(false);
+  let notes = $state('Edited');
+  let freshNotes = $state('Edited');
+  let showNotes = $state(false);
+  let noteEvents = $state(0);
+  const escapedNotes = '\r\n<& </textarea>\rText';
+  const captureTextarea: Attachment<HTMLTextAreaElement> = (node) => {
+    node.dataset.textAtAttachment = JSON.stringify([node.value, node.defaultValue]);
+    return () => { delete node.dataset.textAtAttachment; };
+  };
   let selectEvents = $state<string[]>([]);
   const captureSelect: Attachment<HTMLSelectElement> = (node) => {
     node.dataset.capturedSelect = JSON.stringify([node.selectedIndex, node.hasAttribute('data-svelix-ssr-x')]);
@@ -279,5 +289,17 @@
       compactSizes.fill('basic');
       largerSizes.fill('basic');
     }}>Choose Basic</button>
+  </form>
+  <form id="ssr-editor">
+    <label for="ssr-notes">Notes</label>
+    <Textarea id="ssr-notes" name="notes" bind:value={notes} defaultValue="Original"
+      oninput={() => noteEvents++} onchange={() => noteEvents++} {@attach captureTextarea} />
+    <Textarea id="ssr-notes-default" defaultValue={escapedNotes} />
+    <Textarea id="ssr-notes-empty" />
+    <button type="button" id="ssr-add-notes" onclick={() => (showNotes = true)}>Add notes</button>
+    {#if showNotes}
+      <Textarea id="ssr-fresh-notes" bind:value={freshNotes} defaultValue="Original" />
+    {/if}
+    <output id="ssr-notes-model">{JSON.stringify({ notes, noteEvents, freshNotes })}</output>
   </form>
 </main>

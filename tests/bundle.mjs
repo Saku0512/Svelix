@@ -44,6 +44,7 @@ const ALL_JS_MODULES = [
   'RadioGroup.svelte',
   'Select.svelte',
   'Separator.svelte',
+  'Textarea.svelte',
   'radio-group-context.js'
 ];
 
@@ -59,7 +60,8 @@ const ALL_STYLE_MODULES = [
   'Radio.svelte',
   'RadioGroup.svelte',
   'Select.svelte',
-  'Separator.svelte'
+  'Separator.svelte',
+  'Textarea.svelte'
 ];
 
 // Component-specific CSS patterns in the emitted stylesheet so CSS elimination
@@ -72,13 +74,17 @@ const COMPONENT_CSS_PATTERNS = {
     /:where\(details(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
     /:where\(summary(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/
   ],
-  'Input.svelte': /::placeholder/,
+  'Input.svelte': /:where\(input(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)::placeholder/,
   'Label.svelte': /:where\(label[^\)]*\)\{[^}]*font-weight:\s*500/,
   'Popover.svelte': /:where\(div\[popover\](?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
   'Radio.svelte': /:where\(input\[type=['"]?radio['"]?\][^\)]*\)\{[^}]*inline-size:\s*1\.25em/,
   'RadioGroup.svelte': /:where\(fieldset/,
   'Select.svelte': /:where\(select(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)/,
-  'Separator.svelte': /data-svelix-orientation/
+  'Separator.svelte': /data-svelix-orientation/,
+  'Textarea.svelte': [
+    /:where\(textarea(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)\{/,
+    /:where\(textarea(?::where\(\.svelte-[\w-]+\)|\.svelte-[\w-]+)\)::placeholder/
+  ]
 };
 
 function measureBytes(text) {
@@ -279,9 +285,20 @@ try {
       expectedStyles: ['Select.svelte']
     },
     {
+      name: 'textarea-only',
+      app: `<script>
+  import { Textarea } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+</script>
+<Textarea value="Plain text" />
+`,
+      expectedJs: ['Textarea.svelte'],
+      expectedStyles: ['Textarea.svelte']
+    },
+    {
       name: 'all-components',
       app: `<script>
-  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator } from '@saku0512/svlix';
+  import { Button, Checkbox, Dialog, Disclosure, Input, Label, Popover, Radio, RadioGroup, Select, Separator, Textarea } from '@saku0512/svlix';
   import '@saku0512/svlix/styles.css';
   let val = $state('');
   let checked = $state(false);
@@ -294,6 +311,7 @@ try {
   <Radio value="pro" />
 </RadioGroup>
 <Select value="basic"><option value="basic">Basic</option></Select>
+<Textarea value="Plain text" />
 <Separator />
 <Button>Submit</Button>
 <Dialog aria-label="Inspector">Dialog content</Dialog>

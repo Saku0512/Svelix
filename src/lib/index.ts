@@ -9,3 +9,4 @@ export { default as Radio } from './Radio.svelte';
 export { default as RadioGroup } from './RadioGroup.svelte';
 export { default as Select } from './Select.svelte';
 export { default as Separator } from './Separator.svelte';
+export { default as Textarea } from './Textarea.svelte';

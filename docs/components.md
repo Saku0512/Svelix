@@ -702,3 +702,64 @@ Scoped styles use the shared surface, border, focus, disabled and danger tokens.
   <output>{submitted.join(', ')}</output>
 </form>
 ```
+
+## Textarea
+
+Textarea renders one native `<textarea>`. Supply plain text through props and give the editor a visible label. Use a wrapping label or match its `for` to the editor's unique `id`.
+
+### API
+
+| Prop | Type | Default | Ownership |
+| --- | --- | --- | --- |
+| `value`, `bind:value` | `string` | Omitted | Only `value` is bindable. Initialize a binding to a string and keep it defined. |
+| `defaultValue` | `string` | Initial defined `value`, otherwise `''` | Sets the reset text for this mount. An explicit empty string counts. |
+| `onbeforeinput` | Native `InputEvent` callback | Omitted | Cancel a cancelable edit with `preventDefault()`. |
+| `oninput`, `onchange`, `oninvalid` | Native `Event` callbacks | Omitted | Read `event.currentTarget.value` during delivery. The binding follows input. |
+| `oncompositionstart`, `oncompositionupdate`, `oncompositionend` | Native `CompositionEvent` callbacks | Omitted | The browser controls event order and composition data. |
+| Other native attributes and attachments | `HTMLTextareaAttributes`, `Attachment<HTMLTextAreaElement>` | Native defaults | Includes `name`, `form`, `rows`, `cols`, `wrap`, `dirname`, `autocomplete`, `placeholder`, length constraints, ARIA, `class` and `style`. |
+
+Use `ComponentProps<typeof Textarea>` from `svelte`. Each callback targets an `HTMLTextAreaElement`. Use the exact spelling `defaultValue` and callback props. Children, numeric values, arrays and `null` are unsupported.
+
+### Behavior and limits
+
+Omit `value` for browser-owned editing. The field starts with `defaultValue` or empty text. A one-way `value` applies initially and when changed. Edits and resets stay visible across unrelated updates. Passing `undefined` releases the current text to the browser. A later defined input resumes updates.
+
+With `bind:value`, each native input updates the model, including input during composition. Read the settled model after Svelte updates. Text retains whitespace and the live DOM string uses LF line breaks. The component adds no formatting, debounce or final input event. A committed edit fires native `change` on blur. Parent writes and resets generate no input or change events.
+
+A successful control with a nonempty name submits its text, even `''`. The browser handles wrapping, line endings and direction entries. Use `form` to associate an external editor with a form by ID. Readonly controls stay focusable and submit their text without allowing edits or participating in validation. Disabled controls, including those in disabled fieldsets, skip focus, validation and submission.
+
+Reset buttons and `form.reset()` use the current form owner. The reset text is frozen on mount, even if either prop later changes. Remount to choose a new baseline. Canceled and synthetic resets leave edits alone. Binding updates follow the native reset action in a later task. A newer edit or observable parent write wins. For a draft of `'Edited'` with default `'Original'`, assigning `'Revised'` immediately after reset wins. Reassigning `'Edited'` while Svelte still holds it lets reset finish. Once the model reads `'Original'`, assigning `'Edited'` applies again.
+
+Server HTML contains the escaped draft as text. A reset before hydration restores that draft. Hydration preserves early edits, focus and selection, adopts the live text into a binding and installs any distinct reset default. Standard Svelte compilation suffices. Local JavaScript synchronizes the native control and its binding.
+
+Use `required` for nonempty text and `minlength` and `maxlength` for native length checks on edits. Link visible instructions and errors with `aria-describedby`. Use `aria-invalid="true"` for application errors. Scoped styles use shared surface, border, focus, muted and danger tokens. Override them with local tokens or a class. Native validity and application error styling work even without `:user-invalid` support.
+
+Enter adds a line, Tab moves focus and the browser handles selection, paste and resizing. The control requires native textarea and form behavior. Chromium 156.0.8078.79 on Linux exercised keyboard paste and DevTools composition updates and commit. Synthetic composition events checked forwarding only. Physical input methods, screen readers, zoom and OS contrast settings still need manual checks.
+
+### Examples
+
+```svelte
+<script lang="ts">
+  import { Textarea } from '@saku0512/svlix';
+  import '@saku0512/svlix/styles.css';
+
+  let draft = $state('First line\nSecond line');
+  let preview = $state('');
+</script>
+
+<form onsubmit={(event) => {
+  event.preventDefault();
+  preview = String(new FormData(event.currentTarget).get('notes'));
+}}>
+  <label>Notes
+    <Textarea name="notes" rows={5} maxlength={500} bind:value={draft} defaultValue="Original" />
+  </label>
+  <label>Optional comment <Textarea name="comment" /></label>
+  <label>Author <Textarea name="author" readonly value="Ada" /></label>
+  <label>Private draft <Textarea name="private" disabled /></label>
+  <button type="button" onclick={() => (draft = '')}>Clear notes</button>
+  <button type="reset">Reset</button>
+  <button type="submit">Preview</button>
+  <output>{preview}</output>
+</form>
+```

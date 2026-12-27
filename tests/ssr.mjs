@@ -157,6 +157,10 @@ try {
   assert.deepEqual(selectedFlags('many'), [true, true]);
   assert.deepEqual(selectedFlags('default'), [false, true]);
   assert.deepEqual(selectedFlags('native'), [false, true]);
+  const textareas = [...firstRender.body.matchAll(/(<textarea\b[^>]*>)([\s\S]*?)<\/textarea>/g)];
+  assert.equal(textareas.length, 3);
+  for (const [, tag] of textareas) assert.doesNotMatch(tag, /\s(?:value|defaultvalue)=/i);
+  assert.deepEqual(textareas.map(match => match[2]), ['Edited', '\n\n&lt;&amp; &lt;/textarea>\nText', '']);
 
   const disclosureNames = [
     ['absent', null], ['undefined', null], ['null', null], ['empty', null], ['faq', 'faq'],
@@ -219,6 +223,7 @@ try {
       helpHide: document.getElementById('ssr-help-hide'),
       panel: document.getElementById('ssr-panel'),
       panelText: document.getElementById('ssr-panel-text'),
+      textareas: [...document.querySelectorAll('#ssr-editor textarea')],
       selects: Object.fromEntries([...document.querySelectorAll('#ssr-selects select')]
         .map((node) => [node.id, [node, ...node.options]])),
       disclosures: Object.fromEntries([...document.querySelectorAll('#ssr-disclosures details')]
@@ -962,6 +967,64 @@ try {
   } catch (error) {
     error.message = `[select: hydration] ${error.message}`;
     throw error;
+  }
+
+  for (const [scenario, live] of [['untouched', 'Edited'], ['clear', ''], ['changed', 'Changed']]) {
+    try {
+      await navigateBeforeHydration('notes-' + scenario);
+      const node = `document.getElementById('ssr-notes')`;
+      const model = `JSON.parse(document.getElementById('ssr-notes-model').value)`;
+      const state = () => evaluate(`window.__ssrSnapshot.textareas.map(n =>
+        [document.getElementById(n.id) === n, n.value, n.defaultValue])`);
+      const escaped = '\n<& </textarea>\nText';
+      const rest = [[true, escaped, escaped], [true, '', '']];
+      assert.deepEqual(await state(), [[true, 'Edited', 'Edited'], ...rest]);
+      await evaluate(`${node}.focus()`);
+      if (scenario !== 'untouched') {
+        await evaluate(`${node}.select()`);
+        await send('Input.insertText', { text: 'Temporary' });
+        assert.equal(await evaluate(`${node}.value`), 'Temporary');
+        await evaluate(`${node}.form.reset()`);
+        assert.deepEqual(await state(), [[true, 'Edited', 'Edited'], ...rest]);
+        await evaluate(`${node}.select()`);
+        if (live === '') {
+          for (const type of ['keyDown', 'keyUp']) {
+            await send('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+          }
+        } else {
+          await send('Input.insertText', { text: live });
+          await evaluate(`${node}.setSelectionRange(1, 3, 'backward')`);
+        }
+      }
+      assert.deepEqual(await state(), [[true, live, 'Edited'], ...rest]);
+      const selection = () => evaluate(`[document.activeElement === ${node}, ${node}.selectionStart,
+        ${node}.selectionEnd, ${node}.selectionDirection]`);
+      const before = await selection();
+      assert.equal(before[0], true);
+      if (scenario === 'changed') assert.deepEqual(before, [true, 1, 3, 'backward']);
+      await hydrateNow();
+      // The live value is LF-normalized. Native defaultValue keeps the source text.
+      rest[0][2] = '\r\n<& </textarea>\rText';
+      assert.deepEqual(await state(), [[true, live, 'Original'], ...rest]);
+      assert.deepEqual(await evaluate(`JSON.parse(${node}.dataset.textAtAttachment)`), [live, 'Original']);
+      assert.deepEqual(await selection(), before);
+      assert.deepEqual(await evaluate(model), { notes: live, noteEvents: 0, freshNotes: 'Edited' });
+      await evaluate("document.getElementById('ssr-add-notes').click()");
+      const fresh = `document.getElementById('ssr-fresh-notes')`;
+      assert.deepEqual(await evaluate(`[${fresh}.value, ${fresh}.defaultValue]`), ['Edited', 'Original']);
+      await evaluate(`${node}.form.reset()`);
+      await waitFor('both reset bindings', `${model}.notes === 'Original' && ${model}.freshNotes === 'Original'`);
+      assert.deepEqual(await state(), [[true, 'Original', 'Original'], ...rest]);
+      assert.deepEqual(await evaluate(`[${fresh}.value, ${model}.noteEvents, new FormData(${node}.form).get('notes')]`),
+        ['Original', 0, 'Original']);
+      await evaluate(`${node}.select()`);
+      await send('Input.insertText', { text: 'Later' });
+      assert.deepEqual(await evaluate(`[${node}.value, ${model}.notes, ${model}.noteEvents]`), ['Later', 'Later', 1]);
+      console.log(`SSR scenario passed: textarea: early edit (${scenario})`);
+    } catch (error) {
+      error.message = `[textarea: early edit (${scenario})] ${error.message}`;
+      throw error;
+    }
   }
 
   assert.deepEqual(diagnostics, [], 'post-hydration interactions produced unexpected warnings or errors');
