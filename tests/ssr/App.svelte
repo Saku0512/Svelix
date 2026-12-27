@@ -82,7 +82,11 @@
   const escapedNotes = '\r\n<& </textarea>\rText';
   const captureTextarea: Attachment<HTMLTextAreaElement> = (node) => {
     node.dataset.textAtAttachment = JSON.stringify([node.value, node.defaultValue]);
-    return () => { delete node.dataset.textAtAttachment; };
+    node.dataset.selectionAtAttachment = JSON.stringify([node.selectionStart, node.selectionEnd, node.selectionDirection]);
+    return () => {
+      delete node.dataset.textAtAttachment;
+      delete node.dataset.selectionAtAttachment;
+    };
   };
   let selectEvents = $state<string[]>([]);
   const captureSelect: Attachment<HTMLSelectElement> = (node) => {

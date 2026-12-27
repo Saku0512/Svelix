@@ -3754,7 +3754,19 @@ try {
     await textAction('edit');
     await evaluate(`window.__oldNotes = ${node}; ${second}.reset(); ${txt('toggle')}.click()`);
     await nextTask();
-    await evaluate(`window.__oldNotes.dispatchEvent(new Event('input', { bubbles: true }))`);
+    assert.deepEqual(await evaluate(`(() => {
+      const old = window.__oldNotes;
+      old.value = '';
+      let trusted = false;
+      old.addEventListener('invalid', event => { trusted = event.isTrusted; }, { once: true });
+      const valid = old.checkValidity();
+      old.dispatchEvent(new ClipboardEvent('paste', { bubbles: true }));
+      for (const type of ['compositionstart', 'compositionupdate', 'compositionend']) {
+        old.dispatchEvent(new CompositionEvent(type, { bubbles: true, data: 'old' }));
+      }
+      for (const type of ['beforeinput', 'input', 'change']) old.dispatchEvent(new Event(type, { bubbles: true }));
+      return [old.isConnected, valid, trusted];
+    })()`), [false, false, true]);
     const model = await textModel();
     assert.deepEqual([model.notes, model.attached, model.textCleanups, model.textEvents], ['Edited', 'undefined', 1, textEvents]);
     await textAction('toggle');
@@ -3770,6 +3782,27 @@ try {
     const form = txt('races');
     const node = txt('race');
     const snapshot = `[${node}.value, JSON.parse(${txt('model')}.value).textRace, new FormData(${form}).get('race')]`;
+    const outcomes = {};
+    for (const activation of ['pointer', 'enter', 'method', 'canceled', 'same']) {
+      await textAction('restore');
+      await evaluate(`${form}.addEventListener('reset', event => {
+        window.__resetTrusted = event.isTrusted;
+        ${txt(activation === 'same' ? 'restore' : 'revise')}.click();
+        if (${activation === 'canceled'}) event.preventDefault();
+      }, { once: true })`);
+      if (activation === 'method') await evaluate(`${form}.reset()`);
+      else if (activation === 'enter') {
+        await evaluate(`${txt('reset-race')}.focus()`);
+        await key('Enter', 'Enter', 13);
+      } else await mouseClick('txt-reset-race');
+      await nextTask();
+      await nextTask();
+      outcomes[activation] = await evaluate(`[window.__resetTrusted, ...${snapshot}]`);
+    }
+    const revised = [true, 'Revised', 'Revised', 'Revised'];
+    assert.deepEqual(outcomes, {
+      pointer: revised, enter: revised, method: revised, canceled: revised, same: [true, 'Original', 'Original', 'Original']
+    });
     for (const [action, expected] of [['revise', 'Revised'], ['restore', 'Original'], [null, 'Original']]) {
       await textAction('restore');
       assert.deepEqual(await evaluate(snapshot), ['Edited', 'Edited', 'Edited']);

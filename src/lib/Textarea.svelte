@@ -24,12 +24,38 @@
   // Run before forwarded attachments so consumers see the initialized native field.
   const initialization = { [createAttachmentKey()]: attachTextarea };
 
+  // Svelte can clear pristine server text before attachments run. Capture focus
+  // before creating the template and use the range only for that exact node.
+  function focusedSelection() {
+    const node = document.activeElement;
+    if (!(node instanceof HTMLTextAreaElement)) return;
+    const { selectionStart, selectionEnd, selectionDirection } = node;
+    return { node, selectionStart, selectionEnd, selectionDirection };
+  }
+  let early = typeof document === 'undefined' ? undefined : focusedSelection();
+
+  // A retained, detached textarea can still dispatch native events such as
+  // invalid. Keep Svelte's forwarding and guard callbacks after teardown.
+  let disposed = false;
+  const forwarded = $derived.by(() => {
+    const attrs = { ...rest };
+    for (const [key, handler] of Object.entries(attrs)) {
+      if (key.startsWith('on') && typeof handler === 'function') {
+        Reflect.set(attrs, key, function (this: HTMLTextAreaElement, event: Event) {
+          if (!disposed) return handler.call(this, event);
+        });
+      }
+    }
+    return attrs;
+  });
+
   function attachTextarea(node: HTMLTextAreaElement): () => void {
     let previous = initialInput;
-    const pending = new Set<ReturnType<typeof setTimeout>>();
+    let revision = 0;
+    const pending = new Map<ReturnType<typeof setTimeout>, Event>();
 
     function cancelPending() {
-      for (const timer of pending) clearTimeout(timer);
+      for (const timer of pending.keys()) clearTimeout(timer);
       pending.clear();
     }
 
@@ -43,7 +69,8 @@
     }
 
     untrack(() => {
-      const { selectionStart, selectionEnd, selectionDirection } = node;
+      const { selectionStart, selectionEnd, selectionDirection } = early?.node === node ? early : node;
+      early = undefined;
       // Restore pristine SSR text. Native dirty values, including an early clear,
       // survive defaultValue changes on the same node.
       node.defaultValue = initialText;
@@ -61,7 +88,7 @@
       const next = parentValue;
       if (next === previous) return;
       previous = next;
-      cancelPending();
+      revision++;
       if (next !== undefined && node.value !== next) node.value = next;
     });
 
@@ -74,17 +101,25 @@
     function reset(event: Event) {
       const form = node.form;
       if (!event.isTrusted || !form || event.target !== form) return;
-      // A trusted reset may finish its default action after the microtask queue.
+      const atReset = revision;
+      // Native activation can overwrite a parent write flushed during dispatch.
+      // Only the last successful reset for this owner needs reconciliation.
       const timer = setTimeout(() => {
         pending.delete(timer);
-        if (!event.defaultPrevented && node.isConnected && node.form === form) syncFromNode();
+        if (event.defaultPrevented || !node.isConnected || node.form !== form) return;
+        for (const later of pending.values()) {
+          if (later.target === form && !later.defaultPrevented) return;
+        }
+        if (revision === atReset) syncFromNode();
+        else if (previous !== undefined && node.value !== previous) node.value = previous;
       }, 0);
-      pending.add(timer);
+      pending.set(timer, event);
     }
 
     node.addEventListener('input', input);
     node.ownerDocument.addEventListener('reset', reset, true);
     return () => {
+      disposed = true;
       cancelPending();
       node.removeEventListener('input', input);
       node.ownerDocument.removeEventListener('reset', reset, true);
@@ -94,7 +129,7 @@
 
 <textarea
   {...initialization}
-  {...rest}
+  {...forwarded}
   value={typeof document === 'undefined' ? serializedText : undefined}
 ></textarea>
 

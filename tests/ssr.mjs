@@ -969,7 +969,9 @@ try {
     throw error;
   }
 
-  for (const [scenario, live] of [['untouched', 'Edited'], ['clear', ''], ['changed', 'Changed']]) {
+  for (const [scenario, live] of [
+    ['untouched', 'Edited'], ['caret', 'Edited'], ['backward', 'Edited'], ['clear', ''], ['changed', 'Changed']
+  ]) {
     try {
       await navigateBeforeHydration('notes-' + scenario);
       const node = `document.getElementById('ssr-notes')`;
@@ -980,7 +982,9 @@ try {
       const rest = [[true, escaped, escaped], [true, '', '']];
       assert.deepEqual(await state(), [[true, 'Edited', 'Edited'], ...rest]);
       await evaluate(`${node}.focus()`);
-      if (scenario !== 'untouched') {
+      if (scenario === 'caret') await evaluate(`${node}.setSelectionRange(4, 4)`);
+      if (scenario === 'backward') await evaluate(`${node}.setSelectionRange(1, 3, 'backward')`);
+      if (scenario === 'clear' || scenario === 'changed') {
         await evaluate(`${node}.select()`);
         await send('Input.insertText', { text: 'Temporary' });
         assert.equal(await evaluate(`${node}.value`), 'Temporary');
@@ -1001,13 +1005,15 @@ try {
         ${node}.selectionEnd, ${node}.selectionDirection]`);
       const before = await selection();
       assert.equal(before[0], true);
-      if (scenario === 'changed') assert.deepEqual(before, [true, 1, 3, 'backward']);
+      if (scenario === 'caret') assert.deepEqual(before.slice(1, 3), [4, 4]);
+      if (scenario === 'changed' || scenario === 'backward') assert.deepEqual(before, [true, 1, 3, 'backward']);
       await hydrateNow();
       // The live value is LF-normalized. Native defaultValue keeps the source text.
       rest[0][2] = '\r\n<& </textarea>\rText';
       assert.deepEqual(await state(), [[true, live, 'Original'], ...rest]);
       assert.deepEqual(await evaluate(`JSON.parse(${node}.dataset.textAtAttachment)`), [live, 'Original']);
       assert.deepEqual(await selection(), before);
+      assert.deepEqual(await evaluate(`JSON.parse(${node}.dataset.selectionAtAttachment)`), before.slice(1));
       assert.deepEqual(await evaluate(model), { notes: live, noteEvents: 0, freshNotes: 'Edited' });
       await evaluate("document.getElementById('ssr-add-notes').click()");
       const fresh = `document.getElementById('ssr-fresh-notes')`;

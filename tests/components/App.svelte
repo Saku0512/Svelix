@@ -1615,6 +1615,7 @@
   <button id="txt-cancel" onclick={() => (cancelEdit = !cancelEdit)}>Toggle veto</button>
   <form id="txt-races">
     <Textarea id="txt-race" name="race" bind:value={textRace} defaultValue="Original" />
+    <button id="txt-reset-race" type="reset">Reset draft</button>
   </form>
   <button id="txt-revise" onclick={() => (textRace = 'Revised')}>Revise</button>
   <button id="txt-restore" onclick={() => (textRace = 'Edited')}>Restore</button>
